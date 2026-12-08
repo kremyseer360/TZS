@@ -1,0 +1,6 @@
+{
+  "name": "تك زون ستور | TZS TECH ZONE STORE",
+  "description": "نظام نقاط البيع وإدارة مركز الصيانة والمستودع والطباعة الحرارية 80mm لمتجر تك زون ستور (TZS).",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

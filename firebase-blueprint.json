@@ -1,0 +1,273 @@
+{
+  "entities": {
+    "StaffUser": {
+      "title": "StaffUser",
+      "description": "Authenticated shop employee or owner profile with server-validated role and active flag.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "minLength": 3, "maxLength": 160 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "role": { "type": "string", "enum": ["admin", "cashier", "technician"] },
+        "active": { "type": "boolean" },
+        "inviteId": { "type": "string", "maxLength": 128 },
+        "serverCreatedAt": { "type": "string", "format": "date-time" },
+        "serverUpdatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "role", "active", "inviteId", "serverCreatedAt", "serverUpdatedAt"]
+    },
+    "TeamInvite": {
+      "title": "TeamInvite",
+      "description": "Admin-managed employee Google email authorization whitelist.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "minLength": 3, "maxLength": 160 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "role": { "type": "string", "enum": ["admin", "cashier", "technician"] },
+        "active": { "type": "boolean" },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "serverCreatedAt": { "type": "string", "format": "date-time" },
+        "serverUpdatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "email", "displayName", "role", "active", "createdByUid", "serverCreatedAt", "serverUpdatedAt"]
+    },
+    "ShopConfig": {
+      "title": "ShopConfig",
+      "description": "Shared store currency, exchange rate, receipt formatting, and sound preferences.",
+      "type": "object",
+      "properties": {
+        "exchangeRate": { "type": "number" },
+        "primaryCurrency": { "type": "string", "enum": ["SYP", "USD"] },
+        "autoPrint": { "type": "boolean" },
+        "privacy": { "type": "boolean" },
+        "shopName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "shopSub": { "type": "string", "maxLength": 180 },
+        "shopContact": { "type": "string", "maxLength": 100 },
+        "footerNote": { "type": "string", "maxLength": 200 },
+        "logoDataUrl": { "type": "string", "maxLength": 250000 },
+        "thermalLogoDataUrl": { "type": "string", "maxLength": 250000 },
+        "thermalLogoMode": { "type": "string", "enum": ["grayscale", "crisp", "dither"] },
+        "thermalLogoWidthMm": { "type": "number" },
+        "thermalDarkness": { "type": "number" },
+        "showLogo": { "type": "boolean" },
+        "showCust": { "type": "boolean" },
+        "showPay": { "type": "boolean" },
+        "showSyp": { "type": "boolean" },
+        "showWarranty": { "type": "boolean" },
+        "showBarcode": { "type": "boolean" },
+        "showCustomQr": { "type": "boolean" },
+        "qrValue": { "type": "string", "maxLength": 300 },
+        "qrLabel": { "type": "string", "maxLength": 120 },
+        "borderStyle": { "type": "string", "enum": ["classic", "boxed", "compact"] },
+        "fontSize": { "type": "string", "enum": ["11", "12", "13"] },
+        "stickerW": { "type": "number" },
+        "stickerH": { "type": "number" },
+        "migrationDone": { "type": "boolean" },
+        "updatedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "serverCreatedAt": { "type": "string", "format": "date-time" },
+        "serverUpdatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["exchangeRate", "primaryCurrency", "shopName", "updatedByUid", "serverCreatedAt", "serverUpdatedAt"]
+    },
+    "Product": {
+      "title": "Product",
+      "description": "Inventory catalog item with barcode, pricing, wholesale cost, and stock count.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "barcode": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "category": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "cost": { "type": "number" },
+        "price": { "type": "number" },
+        "stock": { "type": "number" },
+        "updatedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "serverCreatedAt": { "type": "string", "format": "date-time" },
+        "serverUpdatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "barcode", "name", "category", "cost", "price", "stock", "updatedByUid", "serverCreatedAt", "serverUpdatedAt"]
+    },
+    "RepairOrder": {
+      "title": "RepairOrder",
+      "description": "Workshop device repair ticket with intake checklist, deposit, accessories, parts, and billing link.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "custName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "custPhone": { "type": "string", "maxLength": 40 },
+        "device": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "imei": { "type": "string", "maxLength": 64 },
+        "issue": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "price": { "type": "number" },
+        "depositUsd": { "type": "number" },
+        "accessories": { "type": "string", "maxLength": 200 },
+        "conditionNote": { "type": "string", "maxLength": 240 },
+        "estimatedDelivery": { "type": "string", "maxLength": 40 },
+        "partId": { "type": "string", "maxLength": 128 },
+        "partCost": { "type": "number" },
+        "passcode": { "type": "string", "maxLength": 32 },
+        "pattern": { "type": "string", "maxLength": 40 },
+        "checks": { "type": "array" },
+        "status": { "type": "string", "enum": ["قيد الفحص", "بانتظار قطعة", "جاهز للتسليم", "تم التسليم", "ملغي"] },
+        "billedInvoiceId": { "type": "string", "maxLength": 128 },
+        "warrantyDays": { "type": "number" },
+        "assignedTech": { "type": "string", "maxLength": 80 },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdByName": { "type": "string", "maxLength": 80 },
+        "createdAtMs": { "type": "number" },
+        "serverCreatedAt": { "type": "string", "format": "date-time" },
+        "serverUpdatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "custName", "device", "issue", "price", "depositUsd", "partCost", "checks", "status", "createdByUid", "createdAtMs", "serverCreatedAt", "serverUpdatedAt"]
+    },
+    "Invoice": {
+      "title": "Invoice",
+      "description": "POS sale or repair delivery invoice supporting dual currency, discounts, warranty, and returns.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "custName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "custPhone": { "type": "string", "maxLength": 40 },
+        "items": { "type": "array" },
+        "discount": { "type": "number" },
+        "discountPct": { "type": "number" },
+        "totalUsd": { "type": "number" },
+        "payment": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "warrantyDays": { "type": "number" },
+        "currencyMode": { "type": "string", "enum": ["syp", "usd", "both"] },
+        "exchangeRateAtSale": { "type": "number" },
+        "repairId": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["active", "returned"] },
+        "returnReason": { "type": "string", "maxLength": 200 },
+        "returnedByUid": { "type": "string", "maxLength": 128 },
+        "returnedAtMs": { "type": "number" },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdByName": { "type": "string", "maxLength": 80 },
+        "createdAtMs": { "type": "number" },
+        "serverCreatedAt": { "type": "string", "format": "date-time" },
+        "serverUpdatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "custName", "items", "discount", "discountPct", "totalUsd", "payment", "warrantyDays", "status", "createdByUid", "createdAtMs", "serverCreatedAt", "serverUpdatedAt"]
+    },
+    "Expense": {
+      "title": "Expense",
+      "description": "Shop operating expense deducted from daily drawer cash and net profit.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "amount": { "type": "number" },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdByName": { "type": "string", "maxLength": 80 },
+        "createdAtMs": { "type": "number" },
+        "serverCreatedAt": { "type": "string", "format": "date-time" },
+        "serverUpdatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "amount", "createdByUid", "createdAtMs", "serverCreatedAt", "serverUpdatedAt"]
+    },
+    "Debt": {
+      "title": "Debt",
+      "description": "Customer receivable tracking partial payments and linked credit invoices.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "amount": { "type": "number" },
+        "paidAmount": { "type": "number" },
+        "note": { "type": "string", "maxLength": 240 },
+        "paid": { "type": "boolean" },
+        "payments": { "type": "array" },
+        "invoiceId": { "type": "string", "maxLength": 128 },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAtMs": { "type": "number" },
+        "serverCreatedAt": { "type": "string", "format": "date-time" },
+        "serverUpdatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "amount", "paidAmount", "paid", "payments", "createdByUid", "createdAtMs", "serverCreatedAt", "serverUpdatedAt"]
+    },
+    "Shift": {
+      "title": "Shift",
+      "description": "Cash register shift open and close ledger record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "openedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "openedByName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "openingCashUsd": { "type": "number" },
+        "openedAtMs": { "type": "number" },
+        "closedByUid": { "type": "string", "maxLength": 128 },
+        "closedByName": { "type": "string", "maxLength": 80 },
+        "closingCashUsd": { "type": "number" },
+        "expectedCashUsd": { "type": "number" },
+        "closedAtMs": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 240 },
+        "status": { "type": "string", "enum": ["open", "closed"] },
+        "serverCreatedAt": { "type": "string", "format": "date-time" },
+        "serverUpdatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "openedByUid", "openedByName", "openingCashUsd", "openedAtMs", "status", "serverCreatedAt", "serverUpdatedAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable append-only audit trail recording staff actions across the store.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "actorName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "actorRole": { "type": "string", "enum": ["admin", "cashier", "technician"] },
+        "action": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "targetId": { "type": "string", "maxLength": 128 },
+        "summary": { "type": "string", "minLength": 1, "maxLength": 280 },
+        "amountUsd": { "type": "number" },
+        "createdAtMs": { "type": "number" },
+        "serverCreatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "actorUid", "actorName", "actorRole", "action", "summary", "createdAtMs", "serverCreatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/StaffUser" },
+      "description": "Verified shop team profiles (RBAC source of truth)."
+    },
+    "/teamInvites/{inviteId}": {
+      "schema": { "$ref": "#/entities/TeamInvite" },
+      "description": "Owner-managed employee email invitations and role assignments."
+    },
+    "/shopConfig/{configId}": {
+      "schema": { "$ref": "#/entities/ShopConfig" },
+      "description": "Singleton shop configuration for currency, exchange rate, thermal receipt, and migration flag."
+    },
+    "/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Shop product inventory and spare parts."
+    },
+    "/repairs/{repairId}": {
+      "schema": { "$ref": "#/entities/RepairOrder" },
+      "description": "Repair workshop intake and repair status tickets."
+    },
+    "/invoices/{invoiceId}": {
+      "schema": { "$ref": "#/entities/Invoice" },
+      "description": "POS sales and repair billing invoices."
+    },
+    "/expenses/{expenseId}": {
+      "schema": { "$ref": "#/entities/Expense" },
+      "description": "Daily shop expenses."
+    },
+    "/debts/{debtId}": {
+      "schema": { "$ref": "#/entities/Debt" },
+      "description": "Customer receivables and partial payments."
+    },
+    "/shifts/{shiftId}": {
+      "schema": { "$ref": "#/entities/Shift" },
+      "description": "Cash drawer shift records."
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Append-only employee action audit log."
+    }
+  }
+}

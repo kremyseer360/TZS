@@ -1,0 +1,2367 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>تك زون ستور | نظام الإدارة ونقاط البيع - TZS TECH ZONE STORE</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800;900&display=swap" rel="stylesheet">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.6/dist/JsBarcode.all.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
+  <style>
+    :root {
+      --tzs-navy: #0F172A;
+      --tzs-deep: #151942;
+      --tzs-cyan: #06B6D4;
+      --tzs-purple: #7C3AED;
+      --tzs-bg: #F8FAFC;
+    }
+    * { font-family: 'Cairo', sans-serif; box-sizing: border-box; }
+    body { background: var(--tzs-bg); color: #0f172a; }
+    .privacy-blur { filter: blur(6px); user-select: none; transition: filter 0.2s; }
+    .nav-active {
+      background: linear-gradient(135deg, #151942 0%, #311068 100%);
+      color: #ffffff !important;
+      box-shadow: 0 4px 12px rgba(49, 16, 104, 0.22);
+      border-bottom: 3px solid #06B6D4;
+    }
+    .card {
+      background: #ffffff;
+      border: 1px solid #e2e8f0;
+      border-radius: 16px;
+      box-shadow: 0 2px 8px rgba(15, 23, 42, 0.03);
+    }
+    .btn-tz-primary {
+      background: linear-gradient(135deg, #06B6D4 0%, #6D28D9 100%);
+      color: #ffffff;
+      transition: all 0.15s;
+    }
+    .btn-tz-primary:hover { filter: brightness(1.06); transform: translateY(-1px); }
+    .btn-tz-navy {
+      background: #151942;
+      color: #ffffff;
+      transition: all 0.15s;
+    }
+    .btn-tz-navy:hover { background: #232966; }
+
+    .pattern-dot {
+      width: 22px; height: 22px; border-radius: 9999px;
+      background: #cbd5e1; border: 3px solid #fff;
+      box-shadow: 0 0 0 2px #94a3b8; transition: all 0.15s;
+      cursor: pointer; display: flex; align-items: center; justify-content: center;
+      font-size: 10px; font-weight: 800; color: transparent;
+    }
+    .pattern-dot.active {
+      background: #7C3AED; box-shadow: 0 0 0 3px #DDD6FE;
+      transform: scale(1.18); color: #fff;
+    }
+
+    #thermal-print-area { display: none; }
+    @media print {
+      html, body { margin: 0 !important; padding: 0 !important; background: #fff !important; }
+      body * { visibility: hidden !important; }
+      #thermal-print-area, #thermal-print-area * { visibility: visible !important; }
+      #thermal-print-area {
+        display: block !important;
+        position: absolute;
+        left: 0; top: 0;
+        background: #fff !important;
+        color: #000 !important;
+      }
+      .cut-line {
+        border-top: 1.5px dashed #000;
+        margin: 10px 0 8px 0;
+        padding-top: 4px;
+        text-align: center;
+        font-size: 10px;
+        font-weight: 800;
+      }
+      .sticker-page {
+        page-break-after: always;
+        break-after: page;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        overflow: hidden;
+        text-align: center;
+      }
+      .sticker-page:last-child {
+        page-break-after: auto;
+        break-after: auto;
+      }
+    }
+  </style>
+  <style id="dynamic-page-style">
+    @media print { @page { size: 80mm auto; margin: 0; } }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <!-- الشريط العلوي بهوية TZS TECH ZONE STORE -->
+  <header class="bg-white border-b-2 border-purple-600/20 sticky top-0 z-30 px-4 py-2.5 shadow-xs">
+    <div class="max-w-[1480px] mx-auto flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <div id="headerLogoBox" class="h-12 px-2.5 rounded-xl bg-white flex items-center justify-center overflow-hidden shadow-sm border border-cyan-400/50"></div>
+        <div>
+          <div class="flex items-center gap-2">
+            <h1 id="headerShopTitle" class="font-black text-base leading-tight text-[#151942]">تك زون ستور — TZS</h1>
+            <span class="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-gradient-to-r from-cyan-50 to-purple-50 text-purple-800 border border-purple-200">TECH ZONE STORE</span>
+          </div>
+          <p id="headerShopSub" class="text-[11px] text-slate-500 font-semibold">صيانة هواتف ولابتوب • إكسسوارات وألعاب • طباعة • تسديد فواتير</p>
+        </div>
+      </div>
+
+      <!-- شريط الباركود الذكي الموحد -->
+      <div class="flex-1 max-w-xl min-w-[260px]">
+        <div class="relative flex items-center">
+          <span class="absolute right-3 text-purple-600 text-sm font-mono font-bold">║▌║</span>
+          <input id="globalBarcodeInput" type="text" autocomplete="off"
+            placeholder="امسح الباركود أو IMEI هنا (F2): منتج، فاتورة، أو وصل صيانة..."
+            class="w-full pr-10 pl-16 py-2 bg-slate-50 border border-slate-300 focus:bg-white focus:border-cyan-500 focus:ring-2 focus:ring-purple-500/20 rounded-xl text-sm font-semibold outline-none transition" />
+          <span class="absolute left-2 text-[10px] bg-white border border-slate-200 text-slate-500 px-2 py-0.5 rounded-md font-bold">F2</span>
+        </div>
+      </div>
+
+      <!-- أدوات سريعة -->
+      <div class="flex items-center gap-2 flex-wrap">
+        <div class="flex items-center gap-1.5 bg-slate-50 px-2.5 py-1.5 rounded-xl border border-slate-200 text-xs">
+          <span class="text-slate-500 font-bold">1$ =</span>
+          <input id="exchangeRateInput" type="number" class="w-20 bg-white border border-slate-300 rounded-md px-1.5 py-0.5 text-center font-extrabold text-[#151942]" onchange="updateExchangeRate(this.value)" />
+          <span class="text-slate-500 font-bold">ل.س</span>
+        </div>
+
+        <label class="flex items-center gap-1.5 bg-slate-50 px-2.5 py-1.5 rounded-xl border border-slate-200 text-xs cursor-pointer select-none" title="طباعة الفاتورة تلقائياً على Bixolon E300">
+          <input id="autoPrintToggle" type="checkbox" class="accent-purple-600" onchange="toggleAutoPrint(this.checked)" />
+          <span class="font-bold text-slate-700">🖨️ طباعة تلقائية</span>
+        </label>
+
+        <button id="cloudStatusBtn" onclick="syncWithSupabase(true)" title="مزامنة سحابية (Supabase)"
+          class="px-3 py-1.5 rounded-xl border border-cyan-200 bg-cyan-50/70 hover:bg-cyan-100 text-xs font-bold text-cyan-900 flex items-center gap-1">
+          ☁️ <span id="cloudStatusText">سحابي</span>
+        </button>
+
+        <button onclick="togglePrivacy()" id="privacyBtn" title="إخفاء التكلفة والأرباح (F4)"
+          class="px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700 flex items-center gap-1">
+          👁️ <span>الخصوصية</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- شريط تنبيه الباركود غير المعروف -->
+    <div id="unknownBarcodeBanner" class="hidden max-w-[1480px] mx-auto mt-2 bg-rose-50 border border-rose-200 text-rose-800 px-4 py-2 rounded-xl flex items-center justify-between text-xs">
+      <div>⚠️ الباركود <strong id="unknownBarcodeText" class="font-mono bg-white px-2 py-0.5 rounded border border-rose-200"></strong> غير مسجل في المستودع أو الفواتير.</div>
+      <div class="flex items-center gap-2">
+        <button onclick="openNewProductWithBarcode()" class="bg-rose-600 hover:bg-rose-700 text-white px-3 py-1 rounded-lg font-bold">+ تسجيل هذا الباركود كصنف جديد</button>
+        <button onclick="document.getElementById('unknownBarcodeBanner').classList.add('hidden')" class="text-rose-500 font-bold px-2">✕</button>
+      </div>
+    </div>
+  </header>
+
+  <!-- قائمة التنقل -->
+  <nav class="bg-white border-b border-slate-200 px-4 py-2">
+    <div class="max-w-[1480px] mx-auto flex items-center gap-2 overflow-x-auto">
+      <button onclick="switchTab('pos')" id="tab-pos" class="nav-btn nav-active px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap">🛒 نقطة البيع والخدمات</button>
+      <button onclick="switchTab('dashboard')" id="tab-dashboard" class="nav-btn px-4 py-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100 whitespace-nowrap">📈 لوحة المؤشرات</button>
+      <button onclick="switchTab('repairs')" id="tab-repairs" class="nav-btn px-4 py-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100 whitespace-nowrap">🔧 مركز الصيانة <span id="repairBadge" class="mr-1 bg-purple-100 text-purple-800 px-1.5 py-0.5 rounded-full text-[10px] font-extrabold">0</span></button>
+      <button onclick="switchTab('inventory')" id="tab-inventory" class="nav-btn px-4 py-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100 whitespace-nowrap">📦 المستودع والباركود <span id="lowStockBadge" class="hidden mr-1 bg-rose-100 text-rose-700 px-1.5 py-0.5 rounded-full text-[10px] font-extrabold">0</span></button>
+      <button onclick="switchTab('invoices')" id="tab-invoices" class="nav-btn px-4 py-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100 whitespace-nowrap">🛡️ الفواتير والضمانات (IMEI)</button>
+      <button onclick="switchTab('finance')" id="tab-finance" class="nav-btn px-4 py-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100 whitespace-nowrap">💰 الصندوق والجرد (Z-Report)</button>
+      <button onclick="switchTab('settings')" id="tab-settings" class="nav-btn px-4 py-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100 whitespace-nowrap">🎨 الهوية والطابعات والسحابة</button>
+    </div>
+  </nav>
+
+  <!-- المحتوى الرئيسي -->
+  <main class="flex-1 max-w-[1480px] w-full mx-auto p-4">
+
+    <!-- 0. لوحة المؤشرات والتحليلات -->
+    <section id="view-dashboard" class="hidden space-y-4">
+      <div class="grid grid-cols-2 md:grid-cols-4 gap-3" id="dashTopCards"></div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+        <div class="lg:col-span-8 card p-4 space-y-3">
+          <div class="flex items-center justify-between border-b pb-2">
+            <h3 class="font-extrabold text-sm text-[#151942]">📊 أداء المبيعات والصيانة (آخر 7 أيام)</h3>
+            <span class="text-[11px] text-slate-500 font-semibold">القيم بالدولار الأمريكي ($)</span>
+          </div>
+          <div id="dashChartArea" class="h-56 flex items-end justify-between gap-3 pt-6 px-2"></div>
+        </div>
+
+        <div class="lg:col-span-4 card p-4 space-y-3">
+          <div class="flex items-center justify-between border-b pb-2">
+            <h3 class="font-extrabold text-sm text-[#151942]">🏆 الأكثر مبيعاً & تنبيهات النواقص</h3>
+          </div>
+          <div id="dashSideLists" class="space-y-3 text-xs"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 1. نقطة البيع والخدمات السريعة (POS) -->
+    <section id="view-pos" class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+      <div class="lg:col-span-8 space-y-3">
+        <!-- أزرار الخدمات السريعة بدون الحاجة لمخزون -->
+        <div class="card p-3 bg-gradient-to-l from-cyan-50/70 via-purple-50/40 to-white border-purple-200/70">
+          <div class="flex items-center justify-between flex-wrap gap-2">
+            <span class="text-xs font-extrabold text-[#151942]">⚡ خدمات سريعة (إضافة مباشرة للفاتورة):</span>
+            <div class="flex items-center gap-1.5 flex-wrap">
+              <button onclick="addQuickService('صور شخصية (6 صور)', 1.5)" class="px-2.5 py-1.5 rounded-lg bg-white border border-purple-200 hover:border-cyan-500 text-xs font-bold text-[#151942] shadow-2xs">📸 صور شخصية ($1.5)</button>
+              <button onclick="addQuickService('تصوير وطباعة مستندات', 0.5)" class="px-2.5 py-1.5 rounded-lg bg-white border border-purple-200 hover:border-cyan-500 text-xs font-bold text-[#151942] shadow-2xs">🖨️ طباعة / تصوير ($0.5)</button>
+              <button onclick="addQuickService('تسديد فاتورة / تحويل رصيد', 1)" class="px-2.5 py-1.5 rounded-lg bg-white border border-purple-200 hover:border-cyan-500 text-xs font-bold text-[#151942] shadow-2xs">📲 تسديد / رصيد ($1)</button>
+              <button onclick="addQuickService('سوفت وير / تنزيل ألعاب وبرامج', 3)" class="px-2.5 py-1.5 rounded-lg bg-white border border-purple-200 hover:border-cyan-500 text-xs font-bold text-[#151942] shadow-2xs">🎮 ألعاب / سوفت وير ($3)</button>
+              <button onclick="openCustomItemModal()" class="px-2.5 py-1.5 rounded-lg bg-[#151942] text-white text-xs font-bold">+ خدمة / جهاز مخصص</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- شريط التصفية والبحث -->
+        <div class="card p-3 flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-1.5 flex-wrap" id="posCategoryFilters"></div>
+          <div class="flex items-center gap-2">
+            <input id="posSearch" type="text" placeholder="بحث بالاسم أو الكود..." oninput="renderPOS()" class="px-3 py-1.5 text-xs bg-slate-100 border border-slate-200 rounded-lg outline-none focus:border-cyan-500" />
+            <select id="posSort" onchange="renderPOS()" class="px-2.5 py-1.5 text-xs bg-slate-100 border border-slate-200 rounded-lg font-semibold">
+              <option value="stock_desc">المتوفر أولاً</option>
+              <option value="price_asc">الأقل سعراً</option>
+              <option value="price_desc">الأعلى سعراً</option>
+              <option value="name">الاسم (أ-ي)</option>
+            </select>
+            <button onclick="togglePosView()" class="px-2.5 py-1.5 text-xs bg-slate-100 border border-slate-200 rounded-lg font-bold" title="تبديل طريقة العرض">⊞</button>
+          </div>
+        </div>
+        <div id="posGrid" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3"></div>
+      </div>
+
+      <!-- سلة المبيعات -->
+      <div class="lg:col-span-4 card p-4 flex flex-col justify-between h-fit sticky top-28 border-t-4 border-t-purple-600">
+        <div>
+          <div class="flex items-center justify-between border-b border-slate-100 pb-2.5 mb-3">
+            <h2 class="font-extrabold text-sm text-[#151942]">🧾 فاتورة بيع جديدة</h2>
+            <button onclick="clearCart()" class="text-xs text-rose-600 hover:underline font-bold">تفريغ</button>
+          </div>
+
+          <div class="grid grid-cols-2 gap-2 mb-3">
+            <input id="custName" type="text" placeholder="اسم الزبون (اختياري)" class="px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg focus:border-cyan-500 outline-none" />
+            <input id="custPhone" type="text" placeholder="رقم الواتساب (09...)" class="px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg focus:border-cyan-500 outline-none" />
+          </div>
+
+          <div id="cartItems" class="space-y-2 max-h-64 overflow-y-auto mb-3"></div>
+        </div>
+
+        <div class="border-t border-slate-200 pt-3 space-y-2.5">
+          <div class="flex items-center justify-between text-xs">
+            <span class="text-slate-600 font-semibold">مدة الضمان للفاتورة:</span>
+            <select id="cartWarranty" class="border border-slate-200 rounded-lg px-2 py-1 text-xs font-bold bg-slate-50">
+              <option value="0">بدون ضمان</option>
+              <option value="7">أسبوع (7 أيام)</option>
+              <option value="14">أسبوعين (14 يوم)</option>
+              <option value="30" selected>شهر (30 يوم)</option>
+              <option value="90">3 أشهر (90 يوم)</option>
+              <option value="365">سنة كاملة</option>
+            </select>
+          </div>
+
+          <div class="flex items-center justify-between text-xs">
+            <span class="text-slate-600 font-semibold">طريقة الدفع:</span>
+            <select id="cartPayment" class="border border-slate-200 rounded-lg px-2 py-1 text-xs font-bold bg-slate-50">
+              <option value="كاش">💵 نقدي (كاش)</option>
+              <option value="شام كاش">📱 شام كاش</option>
+              <option value="سيريتل/MTN كاش">📲 سيريتل / MTN كاش</option>
+              <option value="آجل (دين)">📒 آجل (تسجيل دين)</option>
+            </select>
+          </div>
+
+          <div class="flex items-center justify-between text-xs">
+            <span class="text-slate-600 font-semibold">حسم ($):</span>
+            <input id="cartDiscount" type="number" min="0" step="0.5" value="0" oninput="renderCart()" class="w-20 text-left border border-slate-200 rounded-lg px-2 py-1 text-xs font-bold" />
+          </div>
+
+          <!-- حاسبة الباقي السريعة للزبون -->
+          <div class="flex items-center justify-between text-xs bg-slate-50 px-2.5 py-1.5 rounded-lg border border-slate-200">
+            <span class="text-slate-600 font-semibold">المقبوض من الزبون ($):</span>
+            <div class="flex items-center gap-2">
+              <input id="cartPaidInput" type="number" min="0" step="1" placeholder="0" oninput="renderCart()" class="w-16 text-left border border-slate-300 bg-white rounded-md px-1.5 py-0.5 text-xs font-bold" />
+              <span id="cartChangeText" class="text-[11px] font-extrabold text-emerald-700">الباقي: $0</span>
+            </div>
+          </div>
+
+          <div class="bg-gradient-to-r from-[#151942] to-[#2B1055] text-white p-3.5 rounded-xl flex items-center justify-between border-b-4 border-cyan-400">
+            <div>
+              <div class="text-[11px] text-cyan-300 font-semibold">الإجمالي المطلوب</div>
+              <div id="cartTotalSyp" class="text-xs text-amber-300 font-extrabold">0 ل.س</div>
+            </div>
+            <div id="cartTotalUsd" class="text-2xl font-black">$0.00</div>
+          </div>
+
+          <button onclick="checkout()" class="w-full py-3 btn-tz-primary font-extrabold rounded-xl text-sm shadow-sm">
+            ✅ إتمام البيع وإصدار الفاتورة
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. مركز الصيانة -->
+    <section id="view-repairs" class="hidden space-y-4">
+      <div class="card p-4 flex flex-wrap items-center justify-between gap-3">
+        <div class="flex items-center gap-2 flex-wrap" id="repairStatusTabs"></div>
+        <div class="flex items-center gap-2">
+          <input id="repairSearch" type="text" placeholder="بحث باسم الزبون، الجهاز، IMEI..." oninput="renderRepairs()" class="px-3 py-1.5 text-xs bg-slate-100 border border-slate-200 rounded-lg" />
+          <button onclick="openRepairModal()" class="btn-tz-primary px-4 py-2 rounded-xl text-xs font-bold">+ استلام جهاز صيانة</button>
+        </div>
+      </div>
+      <div id="repairsGrid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4"></div>
+    </section>
+
+    <!-- 3. المستودع والباركود -->
+    <section id="view-inventory" class="hidden space-y-4">
+      <div class="grid grid-cols-2 md:grid-cols-4 gap-3" id="invStats"></div>
+
+      <div class="card p-4 flex flex-wrap items-center justify-between gap-3">
+        <div class="flex items-center gap-2 flex-wrap">
+          <input id="invSearch" type="text" placeholder="بحث بالاسم أو الباركود..." oninput="renderInventory()" class="px-3 py-1.5 text-xs bg-slate-100 border border-slate-200 rounded-lg" />
+          <select id="invCategoryFilter" onchange="renderInventory()" class="px-3 py-1.5 text-xs bg-slate-100 border border-slate-200 rounded-lg font-semibold"></select>
+          <select id="invStockFilter" onchange="renderInventory()" class="px-3 py-1.5 text-xs bg-slate-100 border border-slate-200 rounded-lg font-semibold">
+            <option value="all">كل الحالات</option>
+            <option value="low">نواقص (3 أو أقل)</option>
+            <option value="out">نفد من المستودع (0)</option>
+          </select>
+          <select id="invSort" onchange="renderInventory()" class="px-3 py-1.5 text-xs bg-slate-100 border border-slate-200 rounded-lg font-semibold">
+            <option value="name">ترتيب: الاسم</option>
+            <option value="stock_asc">الكمية (الأقل أولاً)</option>
+            <option value="stock_desc">الكمية (الأكثر أولاً)</option>
+            <option value="price_desc">السعر (الأعلى أولاً)</option>
+          </select>
+        </div>
+        <div class="flex items-center gap-2">
+          <button onclick="exportInventoryCsv()" class="bg-emerald-50 border border-emerald-200 text-emerald-800 hover:bg-emerald-100 px-3 py-2 rounded-xl text-xs font-bold">📊 تصدير Excel</button>
+          <button onclick="openProductModal()" class="btn-tz-navy px-4 py-2 rounded-xl text-xs font-bold">+ إضافة صنف للمستودع</button>
+        </div>
+      </div>
+
+      <div class="card overflow-x-auto">
+        <table class="w-full text-right text-xs">
+          <thead class="bg-slate-50 border-b border-slate-200 text-slate-600">
+            <tr>
+              <th class="p-3">الباركود</th>
+              <th class="p-3">اسم الصنف</th>
+              <th class="p-3">التصنيف</th>
+              <th class="p-3">التكلفة</th>
+              <th class="p-3">سعر المبيع</th>
+              <th class="p-3">الكمية</th>
+              <th class="p-3">طباعة ستيكر وإجراءات</th>
+            </tr>
+          </thead>
+          <tbody id="inventoryTableBody" class="divide-y divide-slate-100"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- 4. الفواتير والضمانات والبحث بالـ IMEI -->
+    <section id="view-invoices" class="hidden space-y-4">
+      <div class="card p-4 flex flex-wrap items-center justify-between gap-3">
+        <div class="flex items-center gap-2 flex-wrap flex-1">
+          <input id="invDocSearch" type="text" placeholder="بحث برقم الفاتورة، الزبون، الهاتف، أو الرقم التسلسلي IMEI..." oninput="renderInvoices()" class="flex-1 min-w-[260px] px-3 py-1.5 text-xs bg-slate-100 border border-slate-200 rounded-lg" />
+          <select id="warrantyFilter" onchange="renderInvoices()" class="px-3 py-1.5 text-xs bg-slate-100 border border-slate-200 rounded-lg font-semibold">
+            <option value="all">كل الفواتير</option>
+            <option value="active">🛡️ ضمان ساري المفعول</option>
+            <option value="expired">⌛ ضمان منتهي</option>
+            <option value="none">بدون ضمان</option>
+          </select>
+        </div>
+      </div>
+      <div id="invoicesGrid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4"></div>
+    </section>
+
+    <!-- 5. الصندوق والجرد اليومي (Z-Report) والذمم -->
+    <section id="view-finance" class="hidden space-y-4">
+      <div class="card p-4 bg-gradient-to-l from-purple-50/70 via-cyan-50/50 to-white border-purple-200 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h3 class="font-extrabold text-sm text-[#151942]">📊 تقرير الجرد اليومي وإغلاق الصندوق (Z-Report)</h3>
+          <p class="text-xs text-slate-600">ملخص حركة اليوم حسب طريقة الدفع (كاش، شام كاش، سيريتل/MTN كاش، صيانة، ومصاريف) مع إمكانية الطباعة على Bixolon 80mm.</p>
+        </div>
+        <div class="flex items-center gap-2">
+          <input id="zReportDate" type="date" onchange="renderFinance()" class="px-3 py-1.5 text-xs border border-slate-300 rounded-xl bg-white font-bold" />
+          <button onclick="printZReportThermal()" class="btn-tz-navy px-4 py-2 rounded-xl text-xs font-bold">🖨️ طباعة تقرير الجرد 8 سم</button>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-2 md:grid-cols-5 gap-3" id="dailyBreakdownCards"></div>
+      <div class="grid grid-cols-2 md:grid-cols-4 gap-3" id="financeSummary"></div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div class="card p-4 space-y-3">
+          <h3 class="font-extrabold text-sm text-[#151942]">💸 تسجيل مصروف يومي</h3>
+          <div class="flex gap-2">
+            <input id="expTitle" type="text" placeholder="بيان المصروف (كهرباء، ضيافة، شحن...)" class="flex-1 px-3 py-1.5 text-xs border border-slate-200 rounded-lg" />
+            <input id="expAmount" type="number" step="0.5" placeholder="المبلغ $" class="w-24 px-3 py-1.5 text-xs border border-slate-200 rounded-lg" />
+            <button onclick="addExpense()" class="bg-rose-600 text-white px-4 py-1.5 rounded-lg text-xs font-bold">إضافة</button>
+          </div>
+          <div id="expensesList" class="divide-y divide-slate-100 max-h-72 overflow-y-auto text-xs"></div>
+        </div>
+
+        <div class="card p-4 space-y-3">
+          <h3 class="font-extrabold text-sm text-[#151942]">📒 دفتر الذمم والديون الآجلة</h3>
+          <div id="debtsList" class="divide-y divide-slate-100 max-h-80 overflow-y-auto text-xs"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 6. استوديو تصميم الفاتورة وإعدادات الطابعتين والمزامنة السحابية -->
+    <section id="view-settings" class="hidden grid grid-cols-1 lg:grid-cols-12 gap-4">
+      <div class="lg:col-span-7 space-y-4">
+        <div class="card p-5 space-y-4">
+          <div class="flex items-center justify-between border-b pb-2">
+            <h3 class="font-extrabold text-base text-[#151942]">🎨 تخصيص شكل الفاتورة والهوية (Bixolon 80mm)</h3>
+            <button onclick="saveReceiptSettings()" class="btn-tz-primary px-4 py-1.5 rounded-xl text-xs font-bold">💾 حفظ التعديلات</button>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+            <div>
+              <label class="font-bold text-slate-600 block mb-1">اسم المحل في الفاتورة:</label>
+              <input id="cfgShopName" type="text" oninput="updateLiveReceiptPreview()" class="w-full p-2 border rounded-lg font-bold" />
+            </div>
+            <div>
+              <label class="font-bold text-slate-600 block mb-1">الوصف / السطر الفرعي:</label>
+              <input id="cfgShopSub" type="text" oninput="updateLiveReceiptPreview()" class="w-full p-2 border rounded-lg" />
+            </div>
+            <div>
+              <label class="font-bold text-slate-600 block mb-1">أرقام الهاتف والعنوان:</label>
+              <input id="cfgShopContact" type="text" oninput="updateLiveReceiptPreview()" class="w-full p-2 border rounded-lg" />
+            </div>
+            <div>
+              <label class="font-bold text-slate-600 block mb-1">عبارة التذييل أسفل الفاتورة:</label>
+              <input id="cfgFooterNote" type="text" oninput="updateLiveReceiptPreview()" class="w-full p-2 border rounded-lg" />
+            </div>
+          </div>
+
+          <div class="bg-purple-50/60 p-3 rounded-xl border border-purple-200 flex flex-wrap items-center justify-between gap-3 text-xs">
+            <div class="flex items-center gap-3">
+              <div id="cfgLogoPreview" class="h-14 px-2.5 bg-white border border-cyan-400/50 rounded-xl flex items-center justify-center overflow-hidden p-1"></div>
+              <div>
+                <div class="font-bold text-[#151942]">شعار تك زون ستور (TZS TECH ZONE STORE)</div>
+                <div class="text-[11px] text-slate-500">شعار فيكتور تفصيلي (هاتف + لابتوب + أدوات صيانة + ذراع تحكم)</div>
+              </div>
+            </div>
+            <div class="flex items-center gap-2">
+              <label class="btn-tz-navy px-3 py-1.5 rounded-lg font-bold cursor-pointer">
+                🖼️ رفع صورة مخصصة
+                <input type="file" accept="image/*" class="hidden" onchange="handleLogoUpload(event)" />
+              </label>
+              <button onclick="resetDefaultLogo()" class="bg-white border px-2.5 py-1.5 rounded-lg font-bold text-slate-600">شعار TZS الأساسي</button>
+            </div>
+          </div>
+
+          <div class="bg-slate-50 p-3 rounded-xl border border-slate-200 space-y-2 text-xs">
+            <div class="flex items-center justify-between">
+              <span class="font-extrabold text-[#151942]">📱 كود QR مخصص أسفل الفاتورة (إنستغرام / واتساب / رابط):</span>
+              <label class="flex items-center gap-1 font-bold text-purple-700 cursor-pointer">
+                <input id="cfgShowCustomQr" type="checkbox" onchange="updateLiveReceiptPreview()" class="accent-purple-600" />
+                تفعيل الـ QR
+              </label>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <input id="cfgQrValue" type="text" dir="ltr" placeholder="https://www.instagram.com/techzonetzs" oninput="updateLiveReceiptPreview()" class="p-2 border rounded-lg bg-white font-mono text-[11px]" />
+              <input id="cfgQrLabel" type="text" placeholder="النص تحت الـ QR" oninput="updateLiveReceiptPreview()" class="p-2 border rounded-lg bg-white" />
+            </div>
+          </div>
+
+          <div class="space-y-2 text-xs">
+            <div class="font-bold text-slate-700">العناصر الظاهرة وشكل الإيصال:</div>
+            <div class="grid grid-cols-2 sm:grid-cols-3 gap-2 bg-slate-50 p-3 rounded-xl border">
+              <label class="flex items-center gap-1.5 cursor-pointer"><input type="checkbox" id="cfgShowLogo" onchange="updateLiveReceiptPreview()"> إظهار الشعار (Logo)</label>
+              <label class="flex items-center gap-1.5 cursor-pointer"><input type="checkbox" id="cfgShowCust" onchange="updateLiveReceiptPreview()"> بيانات الزبون</label>
+              <label class="flex items-center gap-1.5 cursor-pointer"><input type="checkbox" id="cfgShowPay" onchange="updateLiveReceiptPreview()"> طريقة الدفع</label>
+              <label class="flex items-center gap-1.5 cursor-pointer"><input type="checkbox" id="cfgShowSyp" onchange="updateLiveReceiptPreview()"> المعادل بالليرة</label>
+              <label class="flex items-center gap-1.5 cursor-pointer"><input type="checkbox" id="cfgShowWarranty" onchange="updateLiveReceiptPreview()"> مربع الضمان</label>
+              <label class="flex items-center gap-1.5 cursor-pointer"><input type="checkbox" id="cfgShowBarcode" onchange="updateLiveReceiptPreview()"> باركود الفاتورة</label>
+            </div>
+            <div class="flex items-center gap-3 pt-1">
+              <span class="font-bold text-slate-600">نمط الإطار:</span>
+              <select id="cfgBorderStyle" onchange="updateLiveReceiptPreview()" class="border rounded-lg px-2.5 py-1 bg-white font-bold">
+                <option value="classic">كلاسيكي (خطوط فاصلة)</option>
+                <option value="boxed">مؤطّر بالكامل (جداول محددة)</option>
+                <option value="compact">مضغوط (لتوفير الورق)</option>
+              </select>
+              <span class="font-bold text-slate-600">حجم الخط:</span>
+              <select id="cfgFontSize" onchange="updateLiveReceiptPreview()" class="border rounded-lg px-2.5 py-1 bg-white font-bold">
+                <option value="11">صغير (11px)</option>
+                <option value="12">متوسط (12px)</option>
+                <option value="13">كبير واضح (13px)</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <!-- المزامنة السحابية Supabase -->
+        <div class="card p-5 space-y-3 border-r-4 border-r-cyan-500">
+          <div class="flex items-center justify-between">
+            <h3 class="font-extrabold text-base text-[#151942]">☁️ المزامنة السحابية (Supabase Cloud Sync)</h3>
+            <label class="flex items-center gap-1.5 text-xs font-bold text-cyan-800 cursor-pointer">
+              <input id="cfgAutoSync" type="checkbox" class="accent-cyan-600" />
+              مزامنة تلقائية عند كل عملية
+            </label>
+          </div>
+          <p class="text-xs text-slate-600">أدخل رابط مشروعك ومفتاح <code>anon key</code> من Supabase لحفظ نسخة سحابية والوصول لبيانات المحل من جوالك أو أي جهاز آخر:</p>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+            <input id="cfgSupaUrl" type="text" dir="ltr" placeholder="https://xyzcompany.supabase.co" class="p-2 border rounded-lg font-mono text-[11px]" />
+            <input id="cfgSupaKey" type="password" dir="ltr" placeholder="eyJhbGciOiJIUzI1NiIsInR5cCI6..." class="p-2 border rounded-lg font-mono text-[11px]" />
+          </div>
+          <div class="flex flex-wrap gap-2 text-xs">
+            <button onclick="saveReceiptSettings()" class="btn-tz-navy px-3.5 py-1.5 rounded-lg font-bold">💾 حفظ بيانات السحابة</button>
+            <button onclick="pushToSupabase(true)" class="btn-tz-primary px-3.5 py-1.5 rounded-lg font-bold">⬆️ رفع البيانات للسحابة الآن</button>
+            <button onclick="pullFromSupabase(true)" class="bg-slate-100 hover:bg-slate-200 text-slate-800 px-3.5 py-1.5 rounded-lg font-bold">⬇️ جلب البيانات من السحابة</button>
+          </div>
+        </div>
+
+        <!-- إعدادات طابعة الستيكرات Zebra ZD220 + النسخ الاحتياطي وتصفير البيانات -->
+        <div class="card p-5 space-y-3">
+          <h3 class="font-extrabold text-base text-[#151942]">🏷️ إعداد مقاس طابعة الستيكرات Zebra ZD220 وإدارة البيانات</h3>
+          <p class="text-xs text-slate-600">المقاس الافتراضي المضبوط حالياً هو <strong>4 سم عرض × 2.5 سم ارتفاع (40×25mm)</strong>:</p>
+          <div class="grid grid-cols-3 gap-2 text-xs">
+            <div>
+              <label class="font-bold text-slate-600 block mb-1">مقاسات جاهزة:</label>
+              <select id="cfgStickerPreset" onchange="applyStickerPreset(this.value)" class="w-full p-2 border rounded-lg font-bold bg-slate-50">
+                <option value="40x25">4 × 2.5 سم (الحالي)</option>
+                <option value="50x25">5 × 2.5 سم</option>
+                <option value="50x30">5 × 3 سم</option>
+                <option value="60x40">6 × 4 سم</option>
+                <option value="custom">مقاس مخصص...</option>
+              </select>
+            </div>
+            <div>
+              <label class="font-bold text-slate-600 block mb-1">العرض (مم / mm):</label>
+              <input id="cfgStickerW" type="number" min="20" max="110" class="w-full p-2 border rounded-lg font-bold text-center" />
+            </div>
+            <div>
+              <label class="font-bold text-slate-600 block mb-1">الارتفاع (مم / mm):</label>
+              <input id="cfgStickerH" type="number" min="15" max="150" class="w-full p-2 border rounded-lg font-bold text-center" />
+            </div>
+          </div>
+          <div class="flex flex-wrap gap-2 pt-3 border-t">
+            <button onclick="saveReceiptSettings()" class="btn-tz-navy px-4 py-2 rounded-xl text-xs font-bold">💾 حفظ مقاس الستيكر</button>
+            <button onclick="exportBackup()" class="bg-emerald-600 text-white px-4 py-2 rounded-xl text-xs font-bold">⬇️ نسخة احتياطية (JSON)</button>
+            <label class="bg-slate-100 hover:bg-slate-200 text-slate-800 px-4 py-2 rounded-xl text-xs font-bold cursor-pointer">
+              ⬆️ استعادة نسخة
+              <input type="file" accept=".json" class="hidden" onchange="importBackup(event)" />
+            </label>
+            <button onclick="resetAllDemoData()" class="bg-rose-600 hover:bg-rose-700 text-white px-4 py-2 rounded-xl text-xs font-bold">🗑️ تصفير البيانات وبدء العمل الفعلي</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- العمود الأيسر: معاينة حية للفاتورة الحرارية 80mm -->
+      <div class="lg:col-span-5">
+        <div class="card p-4 sticky top-24 space-y-3 border-t-4 border-t-[#151942]">
+          <div class="flex items-center justify-between border-b pb-2">
+            <span class="font-extrabold text-xs text-[#151942]">👁️ معاينة حية للفاتورة الحرارية (عرض 8 سم)</span>
+            <button onclick="printLivePreviewReceipt()" class="btn-tz-navy px-3 py-1 rounded-lg text-xs font-bold">🖨️ طباعة تجريبية</button>
+          </div>
+          <div class="bg-slate-200/80 p-4 rounded-xl flex justify-center overflow-y-auto max-h-[75vh]">
+            <div id="liveReceiptPreviewContainer" class="bg-white text-black shadow-md p-3" style="width: 302px;"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- نافذة إضافة خدمة مخصصة للسلة -->
+  <div id="customItemModal" class="hidden fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-sm w-full p-5 space-y-3">
+      <div class="flex items-center justify-between border-b pb-2">
+        <h3 class="font-extrabold text-sm text-[#151942]">⚡ إضافة خدمة أو بند مخصص</h3>
+        <button onclick="closeModal('customItemModal')" class="text-slate-400 font-bold">✕</button>
+      </div>
+      <div class="space-y-2.5 text-xs">
+        <input id="custSrvName" type="text" placeholder="اسم الخدمة أو الجهاز (مثلاً: iPhone 13 مستعمل)" class="w-full p-2 border rounded-lg" />
+        <input id="custSrvPrice" type="number" step="0.5" placeholder="السعر ($)" class="w-full p-2 border rounded-lg" />
+        <input id="custSrvSerial" type="text" placeholder="الرقم التسلسلي / IMEI (اختياري للضمان)" class="w-full p-2 border rounded-lg font-mono" />
+      </div>
+      <button onclick="confirmCustomService()" class="w-full py-2.5 btn-tz-primary font-extrabold rounded-xl text-xs">إضافة للفاتورة</button>
+    </div>
+  </div>
+
+  <!-- نافذة استلام جهاز صيانة -->
+  <div id="repairModal" class="hidden fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-lg w-full p-5 space-y-3 max-h-[92vh] overflow-y-auto">
+      <div class="flex items-center justify-between border-b pb-2">
+        <h3 class="font-extrabold text-sm text-[#151942]">🔧 بطاقة استلام جهاز صيانة</h3>
+        <button onclick="closeModal('repairModal')" class="text-slate-400 font-bold">✕</button>
+      </div>
+      <div class="grid grid-cols-2 gap-2.5 text-xs">
+        <input id="repCustName" type="text" placeholder="اسم الزبون *" class="p-2 border rounded-lg" />
+        <input id="repCustPhone" type="text" placeholder="رقم الواتساب *" class="p-2 border rounded-lg" />
+        <input id="repDevice" type="text" placeholder="نوع الجهاز (مثلاً: iPhone 13 Pro) *" class="p-2 border rounded-lg" />
+        <input id="repImei" type="text" placeholder="IMEI / السيريال (اختياري)" class="p-2 border rounded-lg font-mono" />
+        <input id="repIssue" type="text" placeholder="وصف العطل *" class="p-2 border rounded-lg col-span-2" />
+        <input id="repPrice" type="number" step="0.5" placeholder="التكلفة المتوقعة ($)" class="p-2 border rounded-lg" />
+        <input id="repPasscode" type="text" placeholder="رمز القفل (PIN)" class="p-2 border rounded-lg" />
+        <div class="col-span-2">
+          <label class="block text-[11px] font-bold text-slate-500 mb-1">قطعة غيار من المستودع (تُخصم تلقائياً - اختياري):</label>
+          <select id="repSparePart" class="w-full p-2 border rounded-lg bg-slate-50"></select>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap gap-3 text-xs bg-slate-50 p-2.5 rounded-xl border">
+        <label class="flex items-center gap-1"><input type="checkbox" class="rep-chk" value="الشاشة سليمة" checked> الشاشة سليمة</label>
+        <label class="flex items-center gap-1"><input type="checkbox" class="rep-chk" value="الشحن يعمل" checked> الشحن يعمل</label>
+        <label class="flex items-center gap-1"><input type="checkbox" class="rep-chk" value="الكاميرات سليمة" checked> الكاميرات</label>
+        <label class="flex items-center gap-1"><input type="checkbox" class="rep-chk" value="البصمة/FaceID" checked> البصمة</label>
+      </div>
+
+      <div class="bg-slate-50 p-3 rounded-xl border border-slate-200 flex items-center justify-between">
+        <div>
+          <div class="text-xs font-bold text-slate-700">رسم نقش قفل الشاشة (Pattern)</div>
+          <div class="text-[11px] text-slate-500">اضغط على النقاط بالترتيب: <span id="patternPreview" class="font-mono font-bold text-purple-600">-</span></div>
+          <button type="button" onclick="resetPattern()" class="mt-1 text-[11px] text-rose-600 underline">مسح النقش</button>
+        </div>
+        <div class="grid grid-cols-3 gap-4 p-2.5 bg-white rounded-xl border" id="patternPad"></div>
+      </div>
+
+      <button onclick="saveRepair()" class="w-full py-2.5 btn-tz-primary font-extrabold rounded-xl text-xs">💾 حفظ وطباعة وصل الاستلام</button>
+    </div>
+  </div>
+
+  <!-- نافذة إضافة/تعديل صنف مستودع -->
+  <div id="productModal" class="hidden fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-md w-full p-5 space-y-3">
+      <div class="flex items-center justify-between border-b pb-2">
+        <h3 class="font-extrabold text-sm text-[#151942]">📦 بيانات الصنف في المستودع</h3>
+        <button onclick="closeModal('productModal')" class="text-slate-400 font-bold">✕</button>
+      </div>
+      <input type="hidden" id="prodEditId" />
+      <div class="space-y-2.5 text-xs">
+        <div class="flex gap-2">
+          <input id="prodBarcode" type="text" placeholder="الباركود" class="flex-1 p-2 border rounded-lg font-mono" />
+          <button type="button" onclick="generateRandomBarcode()" class="bg-slate-200 px-3 rounded-lg font-bold">توليد</button>
+        </div>
+        <input id="prodName" type="text" placeholder="اسم الصنف (شاحن، شاشة، كفر...)" class="w-full p-2 border rounded-lg" />
+        <input id="prodCategory" type="text" placeholder="التصنيف (شواحن، شاشات، كفرات، سماعات...)" class="w-full p-2 border rounded-lg" />
+        <div class="grid grid-cols-3 gap-2">
+          <div>
+            <label class="text-[11px] text-slate-500">التكلفة ($)</label>
+            <input id="prodCost" type="number" step="0.1" class="w-full p-2 border rounded-lg" />
+          </div>
+          <div>
+            <label class="text-[11px] text-slate-500">سعر المبيع ($)</label>
+            <input id="prodPrice" type="number" step="0.1" class="w-full p-2 border rounded-lg" />
+          </div>
+          <div>
+            <label class="text-[11px] text-slate-500">الكمية</label>
+            <input id="prodStock" type="number" class="w-full p-2 border rounded-lg" />
+          </div>
+        </div>
+      </div>
+      <button onclick="saveProduct()" class="w-full py-2.5 btn-tz-navy font-extrabold rounded-xl text-xs">💾 حفظ الصنف</button>
+    </div>
+  </div>
+
+  <!-- نافذة الفاتورة الإلكترونية -->
+  <div id="invoiceModal" class="hidden fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-md w-full p-4 space-y-3 max-h-[94vh] overflow-y-auto">
+      <div class="flex items-center justify-between border-b pb-2">
+        <h3 class="font-extrabold text-sm text-[#151942]">🧾 الفاتورة الإلكترونية والحرارية</h3>
+        <button onclick="closeModal('invoiceModal')" class="text-slate-400 font-bold">✕</button>
+      </div>
+
+      <div id="invoiceCaptureArea" class="bg-white border border-slate-200 rounded-xl p-4 space-y-3 text-xs">
+        <div class="flex items-center justify-between border-b pb-2.5">
+          <div class="flex items-center gap-2.5">
+            <div id="mInvLogoBox" class="h-12 px-2 rounded-xl overflow-hidden flex items-center justify-center bg-white border border-cyan-400/50"></div>
+            <div>
+              <div id="mInvShopName" class="font-black text-base text-[#151942]"></div>
+              <div id="mInvShopSub" class="text-[11px] text-slate-500"></div>
+              <div id="mInvShopContact" class="text-[11px] text-slate-500" dir="ltr"></div>
+            </div>
+          </div>
+          <div id="invoiceQrBox" class="w-14 h-14"></div>
+        </div>
+
+        <div class="flex justify-between text-[11px] bg-slate-50 p-2 rounded-lg">
+          <div>
+            <div>رقم الفاتورة: <strong id="mInvId" class="font-mono"></strong></div>
+            <div>الزبون: <strong id="mInvCust"></strong></div>
+          </div>
+          <div class="text-left">
+            <div id="mInvDate"></div>
+            <div>الدفع: <strong id="mInvPay"></strong></div>
+          </div>
+        </div>
+
+        <table class="w-full text-right text-[11px]">
+          <thead class="border-b text-slate-500">
+            <tr><th class="py-1">الصنف / IMEI</th><th class="py-1 text-center">العدد</th><th class="py-1 text-left">المجموع</th></tr>
+          </thead>
+          <tbody id="mInvItems" class="divide-y divide-slate-100"></tbody>
+        </table>
+
+        <div class="border-t pt-2 flex items-center justify-between">
+          <div>
+            <div class="text-slate-500">حالة الضمان:</div>
+            <div id="mInvWarranty" class="font-bold text-emerald-700"></div>
+          </div>
+          <div class="text-left">
+            <div id="mInvTotalUsd" class="text-lg font-black text-[#151942]"></div>
+            <div id="mInvTotalSyp" class="text-[11px] text-slate-500 font-bold"></div>
+          </div>
+        </div>
+
+        <div class="flex flex-col items-center pt-1">
+          <img id="mInvBarcodeImg" class="max-h-12" />
+        </div>
+      </div>
+
+      <div class="grid grid-cols-3 gap-2 text-xs">
+        <button onclick="printCurrentInvoiceThermal()" class="btn-tz-navy py-2 rounded-xl font-bold">🖨️ طباعة 8 سم</button>
+        <button onclick="downloadInvoicePng()" class="btn-tz-primary py-2 rounded-xl font-bold">🖼️ حفظ صورة</button>
+        <button onclick="sendInvoiceWhatsApp()" class="bg-emerald-600 text-white py-2 rounded-xl font-bold">💬 واتساب</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- نافذة طباعة ستيكر باركود على Zebra ZD220 -->
+  <div id="barcodeLabelModal" class="hidden fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-md w-full p-5 space-y-3 text-center">
+      <div class="flex items-center justify-between border-b pb-2">
+        <h3 class="font-extrabold text-sm text-[#151942]">🏷️ طباعة ستيكر باركود (Zebra ZD220)</h3>
+        <button onclick="closeModal('barcodeLabelModal')" class="text-slate-400 font-bold">✕</button>
+      </div>
+
+      <div class="grid grid-cols-3 gap-2 bg-slate-50 p-2.5 rounded-xl border text-xs text-right">
+        <div>
+          <label class="text-[10px] font-bold text-slate-500">العرض (مم):</label>
+          <input id="modalLblW" type="number" min="20" max="110" oninput="refreshLabelPreview()" class="w-full p-1.5 border rounded-lg bg-white font-bold text-center" />
+        </div>
+        <div>
+          <label class="text-[10px] font-bold text-slate-500">الارتفاع (مم):</label>
+          <input id="modalLblH" type="number" min="15" max="150" oninput="refreshLabelPreview()" class="w-full p-1.5 border rounded-lg bg-white font-bold text-center" />
+        </div>
+        <div>
+          <label class="text-[10px] font-bold text-slate-500">عدد الستيكرات:</label>
+          <input id="lblCopies" type="number" min="1" max="100" value="1" class="w-full p-1.5 border rounded-lg bg-white font-bold text-center" />
+        </div>
+      </div>
+
+      <div class="bg-slate-200 p-4 rounded-xl flex justify-center items-center">
+        <div id="labelPreviewBox" class="border border-dashed border-slate-500 bg-white flex flex-col items-center justify-center overflow-hidden shadow-xs" style="width: 151px; height: 94px; padding: 2px;">
+          <div id="lblShop" class="text-[8px] font-extrabold text-slate-800 leading-none">TZS — TECH ZONE STORE</div>
+          <div id="lblName" class="text-[9px] font-extrabold text-slate-900 truncate w-full px-1 leading-tight mt-0.5"></div>
+          <img id="lblBarcodeImg" class="max-w-full" />
+          <div id="lblPrice" class="text-[9px] font-black text-slate-900 leading-none"></div>
+        </div>
+      </div>
+
+      <div class="flex items-center justify-center gap-3 text-xs">
+        <label class="flex items-center gap-1"><input type="checkbox" id="lblShowPrice" checked onchange="refreshLabelPreview()"> إظهار السعر</label>
+        <label class="flex items-center gap-1"><input type="checkbox" id="lblShowShop" checked onchange="refreshLabelPreview()"> اسم المحل</label>
+      </div>
+
+      <button onclick="printZebraStickers()" class="w-full py-2.5 btn-tz-navy font-extrabold rounded-xl text-xs">🖨️ طباعة على طابعة الستيكرات Zebra</button>
+    </div>
+  </div>
+
+  <!-- منطقة الطباعة المخفية -->
+  <div id="thermal-print-area"></div>
+
+<script>
+  const TZS_LOGO_URI = "data:image/jpeg;base64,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";
+  function getTzsSvg(isPrint = false) {
+    if (isPrint) {
+      return `<img src="${TZS_LOGO_URI}" style="width:100%; max-width:62mm; max-height:36mm; object-fit:contain; display:block; margin:0 auto 4px auto; filter:contrast(1.35) grayscale(1);" />`;
+    }
+    return `<img src="${TZS_LOGO_URI}" style="height:44px; width:auto; object-fit:contain; border-radius:6px; display:inline-block;" />`;
+  }
+
+  const DB_ADAPTER = {
+    key: 'tech_zone_store_pos_v11',
+    load() {
+      const raw = localStorage.getItem(this.key);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (!parsed.receiptCfg) parsed.receiptCfg = this.defaultReceiptCfg();
+        return parsed;
+      }
+      return this.seed();
+    },
+    save(state) {
+      localStorage.setItem(this.key, JSON.stringify(state));
+      if (state.receiptCfg && state.receiptCfg.autoSync && state.receiptCfg.supaUrl && state.receiptCfg.supaKey) {
+        pushToSupabase(false);
+      }
+    },
+    defaultReceiptCfg() {
+      return {
+        shopName: 'تك زون ستور — TZS',
+        shopSub: 'TECH ZONE STORE • صيانة هواتف ولابتوب • إكسسوارات وألعاب • طباعة',
+        shopContact: '0991134433',
+        footerNote: 'يرجى إبراز الفاتورة عند مراجعة الكفالة - أهلاً وسهلاً بكم',
+        logoDataUrl: '',
+        showLogo: true,
+        showCust: true,
+        showPay: true,
+        showSyp: true,
+        showWarranty: true,
+        showBarcode: true,
+        showCustomQr: true,
+        qrValue: 'https://www.instagram.com/techzonetzs',
+        qrLabel: 'امسح الكود لمتابعة عروض تك زون ستور',
+        borderStyle: 'classic',
+        fontSize: '12',
+        stickerW: 40,
+        stickerH: 25,
+        supaUrl: '',
+        supaKey: '',
+        autoSync: false
+      };
+    },
+    seed() {
+      const now = Date.now();
+      const initial = {
+        settings: { exchangeRate: 14500, autoPrint: false, privacy: false },
+        receiptCfg: this.defaultReceiptCfg(),
+        products: [
+          { id: 'P1', barcode: 'TZS-1001', name: 'شاحن آيفون سريع 20W أصلي', category: 'شواحن وكابلات', cost: 8, price: 14, stock: 12 },
+          { id: 'P2', barcode: 'TZS-1002', name: 'كابل تايب سي قماشي 2 متر', category: 'شواحن وكابلات', cost: 2.5, price: 5, stock: 25 },
+          { id: 'P3', barcode: 'TZS-1003', name: 'سماعة بلوتوث AirPods Pro Copy', category: 'سماعات', cost: 11, price: 19, stock: 6 },
+          { id: 'P4', barcode: 'TZS-1004', name: 'لزقة حماية سيراميك ضد الكسر', category: 'حماية وكفرات', cost: 0.8, price: 3, stock: 40 },
+          { id: 'P5', barcode: 'TZS-1005', name: 'شاشة Samsung A52 OLED', category: 'قطع صيانة', cost: 38, price: 55, stock: 2 },
+          { id: 'P6', barcode: 'TZS-1006', name: 'بطارية iPhone 11 عالية السعة', category: 'قطع صيانة', cost: 12, price: 22, stock: 3 }
+        ],
+        repairs: [
+          {
+            id: 'REP-201', custName: 'أحمد العلي', custPhone: '0933112233',
+            device: 'iPhone 12 Pro', imei: '356789104432119', issue: 'تبديل فلاتة شحن وتنظيف سماعة',
+            price: 25, partId: '', partCost: 0, passcode: '2580', pattern: '1→4→7→8→9',
+            checks: ['الشاشة سليمة', 'الكاميرات سليمة'], status: 'جاهز للتسليم', createdAt: now - 86400000
+          }
+        ],
+        invoices: [
+          {
+            id: 'INV-5001', custName: 'محمود الخطيب', custPhone: '0955123456',
+            items: [{ id: 'P1', name: 'شاحن آيفون سريع 20W أصلي', qty: 1, price: 14, cost: 8, isService: false, serial: '' }],
+            discount: 0, totalUsd: 14, payment: 'كاش', warrantyDays: 30, createdAt: now - 172800000
+          }
+        ],
+        expenses: [
+          { id: 'E1', title: 'اشتراك إنترنت المحل', amount: 15, createdAt: now - 43200000 }
+        ],
+        debts: [
+          { id: 'D1', name: 'رامي سليم', phone: '0999887766', amount: 18, note: 'باقي حساب صيانة شاشة', paid: false, createdAt: now - 86400000 }
+        ]
+      };
+      this.save(initial);
+      return initial;
+    }
+  };
+
+  let STATE = DB_ADAPTER.load();
+  let CART = [];
+  let activePosCategory = 'الكل';
+  let posCompactView = false;
+  let activeRepairStatus = 'الكل';
+  let currentPattern = [];
+  let activeInvoice = null;
+  let activeLabelProduct = null;
+  let lastUnknownBarcode = '';
+
+  function getLogoHtml(isPrint = false) {
+    const url = STATE.receiptCfg.logoDataUrl;
+    if (url) {
+      return `<img src="${url}" style="height:${isPrint ? 105 : 44}px; width:auto; object-fit:contain; border-radius:6px; display:inline-block;" />`;
+    }
+    return getTzsSvg(isPrint);
+  }
+
+  function applyBrandToHeader() {
+    const cfg = STATE.receiptCfg;
+    document.getElementById('headerShopTitle').textContent = cfg.shopName;
+    document.getElementById('headerShopSub').textContent = cfg.shopSub;
+    document.getElementById('headerLogoBox').innerHTML = getLogoHtml(false);
+    updateLowStockBadge();
+  }
+
+  function updateLowStockBadge() {
+    const lowCount = STATE.products.filter(p => p.stock <= 3).length;
+    const badge = document.getElementById('lowStockBadge');
+    if (badge) {
+      badge.textContent = lowCount;
+      badge.classList.toggle('hidden', lowCount === 0);
+    }
+  }
+
+  async function pushToSupabase(notify = true) {
+    const url = (STATE.receiptCfg.supaUrl || '').replace(/\/$/, '');
+    const key = STATE.receiptCfg.supaKey || '';
+    if (!url || !key) {
+      if (notify) alert('يرجى إدخال رابط مشروع Supabase ومفتاح API في تبويب الإعدادات أولاً.');
+      return;
+    }
+    const statusTxt = document.getElementById('cloudStatusText');
+    if (statusTxt) statusTxt.textContent = 'جاري الرفع...';
+    try {
+      const res = await fetch(`${url}/rest/v1/tzs_store_backups?id=eq.main_store`, {
+        method: 'GET',
+        headers: { 'apikey': key, 'Authorization': `Bearer ${key}` }
+      });
+      const existing = await res.json();
+      const payload = { id: 'main_store', payload: STATE, updated_at: new Date().toISOString() };
+      const writeRes = await fetch(
+        existing && existing.length > 0 ? `${url}/rest/v1/tzs_store_backups?id=eq.main_store` : `${url}/rest/v1/tzs_store_backups`,
+        {
+          method: existing && existing.length > 0 ? 'PATCH' : 'POST',
+          headers: {
+            'apikey': key,
+            'Authorization': `Bearer ${key}`,
+            'Content-Type': 'application/json',
+            'Prefer': 'return=minimal'
+          },
+          body: JSON.stringify(payload)
+        }
+      );
+      if (!writeRes.ok) throw new Error('HTTP ' + writeRes.status);
+      if (statusTxt) statusTxt.textContent = 'متزامن ✓';
+      if (notify) alert('تم رفع نسخة المحل للسحابة بنجاح ☁️✅');
+    } catch (err) {
+      if (statusTxt) statusTxt.textContent = 'خطأ سحابة';
+      if (notify) alert('تعذّر الاتصال بـ Supabase. تأكد من إنشاء جدول tzs_store_backups وصحة المفاتيح.');
+    }
+  }
+
+  async function pullFromSupabase(notify = true) {
+    const url = (STATE.receiptCfg.supaUrl || '').replace(/\/$/, '');
+    const key = STATE.receiptCfg.supaKey || '';
+    if (!url || !key) {
+      if (notify) alert('يرجى إدخال رابط مشروع Supabase ومفتاح API في تبويب الإعدادات أولاً.');
+      return;
+    }
+    try {
+      const res = await fetch(`${url}/rest/v1/tzs_store_backups?id=eq.main_store&select=payload`, {
+        headers: { 'apikey': key, 'Authorization': `Bearer ${key}` }
+      });
+      const rows = await res.json();
+      if (rows && rows.length > 0 && rows[0].payload) {
+        STATE = rows[0].payload;
+        localStorage.setItem(DB_ADAPTER.key, JSON.stringify(STATE));
+        if (notify) alert('تم جلب أحدث بيانات المحل من السحابة ✅');
+        location.reload();
+      } else if (notify) {
+        alert('لا توجد بيانات محفوظة في السحابة بعد.');
+      }
+    } catch (err) {
+      if (notify) alert('فشل جلب البيانات من Supabase.');
+    }
+  }
+
+  function syncWithSupabase(notify) {
+    if (!STATE.receiptCfg.supaUrl) {
+      switchTab('settings');
+      return;
+    }
+    pushToSupabase(notify);
+  }
+
+  function generateCrispBarcodeDataUrl(code, opts = {}) {
+    const canvas = document.createElement('canvas');
+    JsBarcode(canvas, code, {
+      format: 'CODE128',
+      width: opts.width || 1.8,
+      height: opts.height || 38,
+      fontSize: opts.fontSize || 11,
+      margin: opts.margin !== undefined ? opts.margin : 4,
+      background: '#ffffff',
+      lineColor: '#000000'
+    });
+    return canvas.toDataURL('image/png');
+  }
+
+  const AR_TO_EN_MAP = {
+    'ض':'Q','ص':'W','ث':'E','ق':'R','ف':'T','غ':'Y','ع':'U','ه':'I','خ':'O','ح':'P',
+    'ش':'A','س':'S','ي':'D','ب':'F','ل':'G','ا':'H','ت':'J','ن':'K','م':'L',
+    'ئ':'Z','ء':'X','ؤ':'C','ر':'V','لا':'B','ى':'N','ة':'M',
+    '٠':'0','١':'1','٢':'2','٣':'3','٤':'4','٥':'5','٦':'6','٧':'7','٨':'8','٩':'9'
+  };
+
+  function normalizeBarcode(raw) {
+    if (!raw) return '';
+    let out = '';
+    for (let ch of raw.trim()) {
+      out += AR_TO_EN_MAP[ch] !== undefined ? AR_TO_EN_MAP[ch] : ch;
+    }
+    return out.toUpperCase().replace(/\s+/g, '');
+  }
+
+  function playBeep(freq = 920, duration = 0.08) {
+    try {
+      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.value = freq;
+      gain.gain.setValueAtTime(0.12, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + duration);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start();
+      osc.stop(ctx.currentTime + duration);
+    } catch (e) {}
+  }
+
+  function handleSmartBarcodeScan(rawInput) {
+    const code = normalizeBarcode(rawInput);
+    if (!code) return;
+    document.getElementById('unknownBarcodeBanner').classList.add('hidden');
+
+    const prod = STATE.products.find(p => normalizeBarcode(p.barcode) === code);
+    if (prod) {
+      playBeep(950, 0.08);
+      switchTab('pos');
+      addToCart(prod.id);
+      return;
+    }
+
+    const inv = STATE.invoices.find(i =>
+      normalizeBarcode(i.id) === code ||
+      (i.items && i.items.some(it => it.serial && normalizeBarcode(it.serial) === code))
+    );
+    if (inv) {
+      playBeep(950, 0.08);
+      openInvoiceModal(inv.id);
+      return;
+    }
+
+    const rep = STATE.repairs.find(r => normalizeBarcode(r.id) === code || (r.imei && normalizeBarcode(r.imei) === code));
+    if (rep) {
+      playBeep(950, 0.08);
+      switchTab('repairs');
+      document.getElementById('repairSearch').value = rep.id;
+      renderRepairs();
+      return;
+    }
+
+    playBeep(240, 0.25);
+    lastUnknownBarcode = code;
+    document.getElementById('unknownBarcodeText').textContent = code;
+    document.getElementById('unknownBarcodeBanner').classList.remove('hidden');
+  }
+
+  function switchTab(tab) {
+    document.querySelectorAll('main > section').forEach(s => s.classList.add('hidden'));
+    document.getElementById('view-' + tab).classList.remove('hidden');
+    document.querySelectorAll('.nav-btn').forEach(b => {
+      b.classList.remove('nav-active');
+      b.classList.add('text-slate-600');
+    });
+    const activeBtn = document.getElementById('tab-' + tab);
+    activeBtn.classList.add('nav-active');
+    activeBtn.classList.remove('text-slate-600');
+
+    if (tab === 'dashboard') renderDashboard();
+    if (tab === 'pos') renderPOS();
+    if (tab === 'repairs') renderRepairs();
+    if (tab === 'inventory') renderInventory();
+    if (tab === 'invoices') renderInvoices();
+    if (tab === 'finance') renderFinance();
+    if (tab === 'settings') loadReceiptSettingsUI();
+  }
+
+  function renderDashboard() {
+    const privacyClass = STATE.settings.privacy ? 'privacy-blur' : '';
+    const todayStr = new Date().toISOString().slice(0, 10);
+    const z = getDailyStats(todayStr);
+
+    const salesProfit = STATE.invoices.reduce((s, i) => {
+      const cost = i.items.reduce((cs, it) => cs + (it.cost || 0) * it.qty, 0);
+      return s + (i.totalUsd - cost);
+    }, 0);
+    const repairProfit = STATE.repairs.filter(r => r.status === 'تم التسليم').reduce((s, r) => s + (r.price - (r.partCost || 0)), 0);
+    const netProfit = salesProfit + repairProfit - STATE.expenses.reduce((s, e) => s + e.amount, 0);
+    const activeRepairs = STATE.repairs.filter(r => r.status !== 'تم التسليم').length;
+    const lowStockItems = STATE.products.filter(p => p.stock <= 3);
+
+    const todayTotalRev = z.cashSales + z.shamSales + z.mobileSales + z.debtSales + z.repairsTotal;
+
+    document.getElementById('dashTopCards').innerHTML = `
+      <div class="card p-4 border-r-4 border-r-cyan-500">
+        <div class="text-xs text-slate-500 font-bold">إيرادات اليوم (مبيعات + صيانة)</div>
+        <div class="text-2xl font-black text-[#151942] mt-1">$${todayTotalRev.toFixed(2)}</div>
+        <div class="text-[11px] text-cyan-700 font-bold mt-0.5">${formatSyp(todayTotalRev)}</div>
+      </div>
+      <div class="card p-4 border-r-4 border-r-emerald-500">
+        <div class="text-xs text-slate-500 font-bold">صافي الربح التراكمي</div>
+        <div class="text-2xl font-black text-emerald-600 mt-1 ${privacyClass}">$${netProfit.toFixed(2)}</div>
+        <div class="text-[11px] text-slate-400 mt-0.5">بعد خصم التكلفة والمصاريف</div>
+      </div>
+      <div class="card p-4 border-r-4 border-r-purple-500">
+        <div class="text-xs text-slate-500 font-bold">أجهزة قيد الصيانة</div>
+        <div class="text-2xl font-black text-purple-700 mt-1">${activeRepairs}</div>
+        <div class="text-[11px] text-slate-400 mt-0.5">جاهز للتسليم: ${STATE.repairs.filter(r => r.status === 'جاهز للتسليم').length}</div>
+      </div>
+      <div class="card p-4 border-r-4 border-r-rose-500">
+        <div class="text-xs text-slate-500 font-bold">نواقص المستودع (≤ 3)</div>
+        <div class="text-2xl font-black text-rose-600 mt-1">${lowStockItems.length}</div>
+        <div class="text-[11px] text-slate-400 mt-0.5">أصناف تحتاج إعادة طلب</div>
+      </div>
+    `;
+
+    const days = [];
+    for (let i = 6; i >= 0; i--) {
+      const d = new Date(Date.now() - i * 86400000);
+      const iso = d.toISOString().slice(0, 10);
+      const st = getDailyStats(iso);
+      const total = st.cashSales + st.shamSales + st.mobileSales + st.debtSales + st.repairsTotal;
+      days.push({ label: iso.slice(5), total });
+    }
+    const maxVal = Math.max(10, ...days.map(x => x.total));
+
+    document.getElementById('dashChartArea').innerHTML = days.map(d => {
+      const pct = Math.max(6, Math.round((d.total / maxVal) * 100));
+      return `
+        <div class="flex-1 flex flex-col items-center h-full justify-end group">
+          <div class="text-[11px] font-extrabold text-[#151942] mb-1">$${d.total.toFixed(0)}</div>
+          <div class="w-full max-w-[46px] rounded-t-xl bg-gradient-to-t from-[#151942] via-purple-600 to-cyan-400 transition-all duration-300 group-hover:brightness-110" style="height:${pct}%"></div>
+          <div class="text-[10px] font-bold text-slate-500 mt-2 font-mono">${d.label}</div>
+        </div>
+      `;
+    }).join('');
+
+    const salesMap = {};
+    STATE.invoices.forEach(inv => {
+      inv.items.forEach(it => {
+        salesMap[it.name] = (salesMap[it.name] || 0) + it.qty;
+      });
+    });
+    const topProducts = Object.entries(salesMap).sort((a, b) => b[1] - a[1]).slice(0, 4);
+
+    document.getElementById('dashSideLists').innerHTML = `
+      <div>
+        <div class="font-bold text-purple-800 mb-1.5">🔥 الأكثر طلباً:</div>
+        ${topProducts.length ? topProducts.map(([name, qty]) => `
+          <div class="flex justify-between py-1 border-b border-slate-100">
+            <span class="font-semibold text-slate-700 truncate pl-2">${name}</span>
+            <span class="font-black text-[#151942] whitespace-nowrap">${qty} قطعة</span>
+          </div>
+        `).join('') : '<div class="text-slate-400">لا توجد مبيعات مسجلة بعد</div>'}
+      </div>
+      <div class="pt-2">
+        <div class="font-bold text-rose-700 mb-1.5">⚠️ تنبيهات النواقص:</div>
+        ${lowStockItems.length ? lowStockItems.slice(0, 4).map(p => `
+          <div class="flex justify-between py-1 border-b border-slate-100">
+            <span class="font-semibold text-slate-700 truncate pl-2">${p.name}</span>
+            <span class="px-2 py-0.2 rounded-full bg-rose-100 text-rose-700 font-bold">باقي ${p.stock}</span>
+          </div>
+        `).join('') : '<div class="text-emerald-600 font-bold">جميع الأصناف متوفرة بكميات جيدة ✓</div>'}
+      </div>
+    `;
+  }
+
+  function formatSyp(usd) {
+    return Math.round(usd * STATE.settings.exchangeRate).toLocaleString('en-US') + ' ل.س';
+  }
+
+  function updateExchangeRate(val) {
+    const num = parseFloat(val);
+    if (num > 0) {
+      STATE.settings.exchangeRate = num;
+      DB_ADAPTER.save(STATE);
+      renderPOS();
+      renderCart();
+    }
+  }
+
+  function toggleAutoPrint(checked) {
+    STATE.settings.autoPrint = checked;
+    DB_ADAPTER.save(STATE);
+  }
+
+  function togglePrivacy() {
+    STATE.settings.privacy = !STATE.settings.privacy;
+    DB_ADAPTER.save(STATE);
+    renderInventory();
+    renderFinance();
+    renderDashboard();
+  }
+
+  function closeModal(id) {
+    document.getElementById(id).classList.add('hidden');
+  }
+
+  function togglePosView() {
+    posCompactView = !posCompactView;
+    renderPOS();
+  }
+
+  function addQuickService(name, price) {
+    const srvId = 'SRV-' + name;
+    const existing = CART.find(c => c.id === srvId);
+    if (existing) {
+      existing.qty++;
+    } else {
+      CART.push({ id: srvId, name: name, price: price, cost: 0, qty: 1, isService: true, serial: '' });
+    }
+    playBeep(880, 0.06);
+    renderCart();
+  }
+
+  function openCustomItemModal() {
+    document.getElementById('custSrvName').value = '';
+    document.getElementById('custSrvPrice').value = '';
+    document.getElementById('custSrvSerial').value = '';
+    document.getElementById('customItemModal').classList.remove('hidden');
+  }
+
+  function confirmCustomService() {
+    const name = document.getElementById('custSrvName').value.trim();
+    const price = parseFloat(document.getElementById('custSrvPrice').value) || 0;
+    const serial = document.getElementById('custSrvSerial').value.trim();
+    if (!name || price <= 0) return alert('يرجى إدخال اسم الخدمة أو البند والسعر.');
+    CART.push({ id: 'SRV-' + Date.now(), name, price, cost: 0, qty: 1, isService: true, serial });
+    closeModal('customItemModal');
+    renderCart();
+  }
+
+  function renderPOS() {
+    const cats = ['الكل', ...new Set(STATE.products.map(p => p.category))];
+    document.getElementById('posCategoryFilters').innerHTML = cats.map(c => `
+      <button onclick="activePosCategory='${c}';renderPOS()"
+        class="px-3 py-1 rounded-lg text-xs font-bold transition ${activePosCategory === c ? 'bg-[#151942] text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}">
+        ${c}
+      </button>
+    `).join('');
+
+    const q = document.getElementById('posSearch').value.trim().toLowerCase();
+    const sort = document.getElementById('posSort').value;
+
+    let items = STATE.products.filter(p => {
+      const matchCat = activePosCategory === 'الكل' || p.category === activePosCategory;
+      const matchQ = !q || p.name.toLowerCase().includes(q) || p.barcode.toLowerCase().includes(q);
+      return matchCat && matchQ;
+    });
+
+    items.sort((a, b) => {
+      if (sort === 'stock_desc') return b.stock - a.stock;
+      if (sort === 'price_asc') return a.price - b.price;
+      if (sort === 'price_desc') return b.price - a.price;
+      return a.name.localeCompare(b.name, 'ar');
+    });
+
+    const grid = document.getElementById('posGrid');
+    if (posCompactView) {
+      grid.className = 'card overflow-hidden';
+      grid.innerHTML = `<table class="w-full text-right text-xs">
+        <thead class="bg-slate-50 border-b"><tr><th class="p-2.5">الباركود</th><th class="p-2.5">الصنف</th><th class="p-2.5">المتوفر</th><th class="p-2.5">السعر</th><th></th></tr></thead>
+        <tbody class="divide-y">${items.map(p => `
+          <tr class="hover:bg-purple-50/40">
+            <td class="p-2.5 font-mono text-slate-500">${p.barcode}</td>
+            <td class="p-2.5 font-bold">${p.name}</td>
+            <td class="p-2.5">${p.stock}</td>
+            <td class="p-2.5 font-extrabold text-purple-700">$${p.price}</td>
+            <td class="p-2.5 text-left"><button onclick="addToCart('${p.id}')" ${p.stock<=0?'disabled':''} class="px-3 py-1 rounded-lg btn-tz-primary font-bold disabled:opacity-40">+ أضف</button></td>
+          </tr>`).join('')}
+        </tbody></table>`;
+    } else {
+      grid.className = 'grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3';
+      grid.innerHTML = items.map(p => `
+        <div onclick="${p.stock > 0 ? `addToCart('${p.id}')` : ''}"
+          class="card p-3 flex flex-col justify-between transition ${p.stock > 0 ? 'cursor-pointer hover:border-purple-500 hover:shadow-md' : 'opacity-50 cursor-not-allowed'}">
+          <div>
+            <div class="flex items-center justify-between text-[10px] mb-1">
+              <span class="font-mono text-slate-400">${p.barcode}</span>
+              <span class="px-1.5 py-0.5 rounded font-bold ${p.stock <= 3 ? 'bg-rose-100 text-rose-700' : 'bg-cyan-50 text-cyan-800'}">باقي ${p.stock}</span>
+            </div>
+            <div class="font-bold text-xs text-[#151942] line-clamp-2 leading-snug">${p.name}</div>
+          </div>
+          <div class="mt-3 pt-2 border-t border-slate-100 flex items-baseline justify-between">
+            <span class="font-black text-sm text-purple-700">$${p.price}</span>
+            <span class="text-[10px] text-slate-400 font-semibold">${formatSyp(p.price)}</span>
+          </div>
+        </div>
+      `).join('');
+    }
+  }
+
+  function addToCart(prodId) {
+    const prod = STATE.products.find(p => p.id === prodId);
+    if (!prod || prod.stock <= 0) return;
+    const existing = CART.find(c => c.id === prodId);
+    if (existing) {
+      if (existing.qty >= prod.stock) return alert('الكمية المطلوبة تتجاوز المتوفر في المستودع!');
+      existing.qty++;
+    } else {
+      CART.push({ id: prod.id, name: prod.name, price: prod.price, cost: prod.cost, qty: 1, isService: false, serial: '' });
+    }
+    renderCart();
+  }
+
+  function updateCartSerial(idx, val) {
+    if (CART[idx]) CART[idx].serial = val.trim();
+  }
+
+  function updateCartQty(idx, delta) {
+    const item = CART[idx];
+    const next = item.qty + delta;
+    if (next <= 0) {
+      CART.splice(idx, 1);
+    } else if (item.isService) {
+      item.qty = next;
+    } else {
+      const prod = STATE.products.find(p => p.id === item.id);
+      if (prod && next <= prod.stock) item.qty = next;
+    }
+    renderCart();
+  }
+
+  function clearCart() {
+    CART = [];
+    document.getElementById('cartDiscount').value = 0;
+    document.getElementById('cartPaidInput').value = '';
+    renderCart();
+  }
+
+  function renderCart() {
+    const container = document.getElementById('cartItems');
+    if (!CART.length) {
+      container.innerHTML = `<div class="text-center py-8 text-xs text-slate-400">السلة فارغة — امسح الباركود أو اضغط على أي صنف</div>`;
+    } else {
+      container.innerHTML = CART.map((c, idx) => `
+        <div class="bg-slate-50 p-2 rounded-xl border border-slate-100 text-xs space-y-1.5">
+          <div class="flex items-center justify-between">
+            <div class="flex-1 pl-2">
+              <div class="font-bold text-[#151942] line-clamp-1">${c.name}</div>
+              <div class="text-[11px] text-slate-500">$${c.price} × ${c.qty} = <strong class="text-purple-700">$${(c.price * c.qty).toFixed(2)}</strong></div>
+            </div>
+            <div class="flex items-center gap-1">
+              <button onclick="updateCartQty(${idx}, -1)" class="w-6 h-6 rounded-lg bg-white border font-bold">-</button>
+              <span class="w-5 text-center font-bold">${c.qty}</span>
+              <button onclick="updateCartQty(${idx}, 1)" class="w-6 h-6 rounded-lg bg-white border font-bold">+</button>
+            </div>
+          </div>
+          <input type="text" value="${c.serial || ''}" oninput="updateCartSerial(${idx}, this.value)"
+            placeholder="IMEI / السيريال للضمان (اختياري)..."
+            class="w-full px-2 py-1 text-[10px] font-mono bg-white border border-slate-200 rounded-md focus:border-cyan-500 outline-none" />
+        </div>
+      `).join('');
+    }
+
+    const subtotal = CART.reduce((s, c) => s + c.price * c.qty, 0);
+    const discount = parseFloat(document.getElementById('cartDiscount').value) || 0;
+    const total = Math.max(0, subtotal - discount);
+    const paid = parseFloat(document.getElementById('cartPaidInput').value) || 0;
+    const change = paid > total ? paid - total : 0;
+
+    document.getElementById('cartTotalUsd').textContent = '$' + total.toFixed(2);
+    document.getElementById('cartTotalSyp').textContent = formatSyp(total);
+    document.getElementById('cartChangeText').textContent = 'الباقي: $' + change.toFixed(2);
+  }
+
+  function checkout() {
+    if (!CART.length) return alert('يرجى إضافة صنف واحد على الأقل للفاتورة.');
+    const custName = document.getElementById('custName').value.trim() || 'زبون نقدي';
+    const custPhone = document.getElementById('custPhone').value.trim();
+    const warrantyDays = parseInt(document.getElementById('cartWarranty').value) || 0;
+    const payment = document.getElementById('cartPayment').value;
+    const discount = parseFloat(document.getElementById('cartDiscount').value) || 0;
+    const subtotal = CART.reduce((s, c) => s + c.price * c.qty, 0);
+    const totalUsd = Math.max(0, subtotal - discount);
+
+    CART.forEach(item => {
+      if (!item.isService) {
+        const prod = STATE.products.find(p => p.id === item.id);
+        if (prod) prod.stock = Math.max(0, prod.stock - item.qty);
+      }
+    });
+
+    const invId = 'INV-' + (5001 + STATE.invoices.length);
+    const newInv = {
+      id: invId,
+      custName,
+      custPhone,
+      items: JSON.parse(JSON.stringify(CART)),
+      discount,
+      totalUsd,
+      payment,
+      warrantyDays,
+      createdAt: Date.now()
+    };
+    STATE.invoices.unshift(newInv);
+
+    if (payment.includes('آجل')) {
+      STATE.debts.unshift({
+        id: 'D-' + Date.now(),
+        name: custName,
+        phone: custPhone,
+        amount: totalUsd,
+        note: 'فاتورة مبيعات آجلة رقم ' + invId,
+        paid: false,
+        createdAt: Date.now()
+      });
+    }
+
+    DB_ADAPTER.save(STATE);
+    updateLowStockBadge();
+    clearCart();
+    document.getElementById('custName').value = '';
+    document.getElementById('custPhone').value = '';
+    renderPOS();
+    openInvoiceModal(invId);
+
+    if (STATE.settings.autoPrint) {
+      setTimeout(() => printThermalInvoice(newInv), 250);
+    }
+  }
+
+  function initPatternPad() {
+    const pad = document.getElementById('patternPad');
+    pad.innerHTML = '';
+    for (let i = 1; i <= 9; i++) {
+      const dot = document.createElement('div');
+      dot.className = 'pattern-dot';
+      dot.dataset.num = i;
+      dot.onclick = () => {
+        if (!currentPattern.includes(i)) {
+          currentPattern.push(i);
+          dot.classList.add('active');
+          dot.textContent = currentPattern.length;
+          document.getElementById('patternPreview').textContent = currentPattern.join('→');
+        }
+      };
+      pad.appendChild(dot);
+    }
+  }
+
+  function resetPattern() {
+    currentPattern = [];
+    document.getElementById('patternPreview').textContent = '-';
+    document.querySelectorAll('.pattern-dot').forEach(d => {
+      d.classList.remove('active');
+      d.textContent = '';
+    });
+  }
+
+  function openRepairModal() {
+    resetPattern();
+    const sel = document.getElementById('repSparePart');
+    sel.innerHTML = `<option value="">-- بدون قطعة غيار من المستودع --</option>` +
+      STATE.products.filter(p => p.stock > 0).map(p => `<option value="${p.id}">${p.name} (متوفر: ${p.stock} | تكلفة: $${p.cost})</option>`).join('');
+    document.getElementById('repairModal').classList.remove('hidden');
+  }
+
+  function saveRepair() {
+    const custName = document.getElementById('repCustName').value.trim();
+    const custPhone = document.getElementById('repCustPhone').value.trim();
+    const device = document.getElementById('repDevice').value.trim();
+    const imei = document.getElementById('repImei').value.trim();
+    const issue = document.getElementById('repIssue').value.trim();
+    if (!custName || !device || !issue) return alert('يرجى إدخال اسم الزبون ونوع الجهاز والعطل.');
+
+    const price = parseFloat(document.getElementById('repPrice').value) || 0;
+    const passcode = document.getElementById('repPasscode').value.trim();
+    const partId = document.getElementById('repSparePart').value;
+    let partCost = 0;
+
+    if (partId) {
+      const prod = STATE.products.find(p => p.id === partId);
+      if (prod && prod.stock > 0) {
+        prod.stock--;
+        partCost = prod.cost;
+      }
+    }
+
+    const checks = Array.from(document.querySelectorAll('.rep-chk:checked')).map(c => c.value);
+    const repObj = {
+      id: 'REP-' + (201 + STATE.repairs.length),
+      custName, custPhone, device, imei, issue, price, partId, partCost,
+      passcode, pattern: currentPattern.join('→'),
+      checks, status: 'قيد الفحص', createdAt: Date.now()
+    };
+
+    STATE.repairs.unshift(repObj);
+    DB_ADAPTER.save(STATE);
+    updateLowStockBadge();
+    closeModal('repairModal');
+    ['repCustName','repCustPhone','repDevice','repImei','repIssue','repPrice','repPasscode'].forEach(id => document.getElementById(id).value = '');
+    renderRepairs();
+    printThermalRepairTicket(repObj);
+  }
+
+  function updateRepairStatus(id, status) {
+    const rep = STATE.repairs.find(r => r.id === id);
+    if (rep) {
+      rep.status = status;
+      DB_ADAPTER.save(STATE);
+      renderRepairs();
+    }
+  }
+
+  function sendRepairWhatsApp(id) {
+    const r = STATE.repairs.find(x => x.id === id);
+    if (!r || !r.custPhone) return alert('لا يوجد رقم هاتف مسجل لهذا الزبون.');
+    let phone = r.custPhone.replace(/\D/g, '');
+    if (phone.startsWith('09')) phone = '963' + phone.slice(1);
+    const msg = 'مرحباً ' + r.custName + '، معك مركز *' + STATE.receiptCfg.shopName + '*.\n' +
+      'بخصوص جهازك: *' + r.device + '*\n' +
+      'رقم الوصل: ' + r.id + '\n' +
+      'الحالة الحالية: *' + r.status + '*\n' +
+      'التكلفة: $' + r.price + ' (' + formatSyp(r.price) + ')\n' +
+      'أهلاً وسهلاً بك!';
+    window.open('https://wa.me/' + phone + '?text=' + encodeURIComponent(msg), '_blank');
+  }
+
+  function renderRepairs() {
+    const activeCount = STATE.repairs.filter(r => r.status !== 'تم التسليم').length;
+    document.getElementById('repairBadge').textContent = activeCount;
+
+    const statuses = ['الكل', 'قيد الفحص', 'بانتظار قطعة', 'جاهز للتسليم', 'تم التسليم'];
+    document.getElementById('repairStatusTabs').innerHTML = statuses.map(st => {
+      const cnt = st === 'الكل' ? STATE.repairs.length : STATE.repairs.filter(r => r.status === st).length;
+      return `<button onclick="activeRepairStatus='${st}';renderRepairs()"
+        class="px-3 py-1.5 rounded-xl text-xs font-bold ${activeRepairStatus === st ? 'bg-[#151942] text-white' : 'bg-slate-100 text-slate-600'}">
+        ${st} (${cnt})
+      </button>`;
+    }).join('');
+
+    const q = document.getElementById('repairSearch').value.trim().toLowerCase();
+    const list = STATE.repairs.filter(r => {
+      const matchSt = activeRepairStatus === 'الكل' || r.status === activeRepairStatus;
+      const matchQ = !q || r.custName.toLowerCase().includes(q) || r.device.toLowerCase().includes(q) || r.id.toLowerCase().includes(q) || (r.custPhone && r.custPhone.includes(q)) || (r.imei && r.imei.toLowerCase().includes(q));
+      return matchSt && matchQ;
+    });
+
+    const badgeColors = {
+      'قيد الفحص': 'bg-amber-100 text-amber-800',
+      'بانتظار قطعة': 'bg-purple-100 text-purple-800',
+      'جاهز للتسليم': 'bg-emerald-100 text-emerald-800',
+      'تم التسليم': 'bg-slate-200 text-slate-700'
+    };
+
+    document.getElementById('repairsGrid').innerHTML = list.map(r => `
+      <div class="card p-4 space-y-2.5 flex flex-col justify-between">
+        <div>
+          <div class="flex items-center justify-between">
+            <span class="font-mono text-xs font-extrabold text-purple-700">${r.id}</span>
+            <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold ${badgeColors[r.status] || 'bg-slate-100'}">${r.status}</span>
+          </div>
+          <div class="font-extrabold text-sm text-[#151942] mt-1">${r.device}</div>
+          ${r.imei ? `<div class="text-[10px] font-mono text-slate-500">IMEI: ${r.imei}</div>` : ''}
+          <div class="text-xs text-slate-600">الزبون: <strong>${r.custName}</strong> (${r.custPhone || '-'})</div>
+          <div class="text-xs bg-slate-50 p-2 rounded-lg border mt-2 text-slate-700">العطل: ${r.issue}</div>
+          <div class="flex flex-wrap gap-2 mt-2 text-[11px] text-slate-500">
+            ${r.passcode ? `<span class="bg-slate-100 px-2 py-0.5 rounded">PIN: <strong>${r.passcode}</strong></span>` : ''}
+            ${r.pattern ? `<span class="bg-slate-100 px-2 py-0.5 rounded">نقش: <strong>${r.pattern}</strong></span>` : ''}
+          </div>
+        </div>
+
+        <div class="border-t pt-2.5 space-y-2">
+          <div class="flex items-center justify-between text-xs">
+            <span class="font-black text-[#151942]">$${r.price} <span class="text-[10px] font-normal text-slate-500">(${formatSyp(r.price)})</span></span>
+            <select onchange="updateRepairStatus('${r.id}', this.value)" class="border rounded-lg px-2 py-1 text-[11px] font-bold bg-slate-50">
+              ${['قيد الفحص','بانتظار قطعة','جاهز للتسليم','تم التسليم'].map(s => `<option value="${s}" ${r.status===s?'selected':''}>${s}</option>`).join('')}
+            </select>
+          </div>
+          <div class="grid grid-cols-3 gap-1.5 text-[11px]">
+            <button onclick='printThermalRepairTicket(${JSON.stringify(r)})' class="btn-tz-navy py-1.5 rounded-lg font-bold">🖨️ وصل 8سم</button>
+            <button onclick='printZebraDeviceSticker(${JSON.stringify(r)})' class="btn-tz-primary py-1.5 rounded-lg font-bold">🏷️ ستيكر</button>
+            <button onclick="sendRepairWhatsApp('${r.id}')" class="bg-emerald-600 text-white py-1.5 rounded-lg font-bold">💬 واتساب</button>
+          </div>
+        </div>
+      </div>
+    `).join('');
+  }
+
+  function openProductModal(prodId = null) {
+    document.getElementById('prodEditId').value = prodId || '';
+    if (prodId) {
+      const p = STATE.products.find(x => x.id === prodId);
+      document.getElementById('prodBarcode').value = p.barcode;
+      document.getElementById('prodName').value = p.name;
+      document.getElementById('prodCategory').value = p.category;
+      document.getElementById('prodCost').value = p.cost;
+      document.getElementById('prodPrice').value = p.price;
+      document.getElementById('prodStock').value = p.stock;
+    } else {
+      document.getElementById('prodBarcode').value = '';
+      document.getElementById('prodName').value = '';
+      document.getElementById('prodCategory').value = 'إكسسوارات';
+      document.getElementById('prodCost').value = '';
+      document.getElementById('prodPrice').value = '';
+      document.getElementById('prodStock').value = 5;
+    }
+    document.getElementById('productModal').classList.remove('hidden');
+  }
+
+  function openNewProductWithBarcode() {
+    document.getElementById('unknownBarcodeBanner').classList.add('hidden');
+    openProductModal();
+    document.getElementById('prodBarcode').value = lastUnknownBarcode;
+    document.getElementById('prodName').focus();
+  }
+
+  function generateRandomBarcode() {
+    document.getElementById('prodBarcode').value = 'TZS-' + Math.floor(1000 + Math.random() * 9000);
+  }
+
+  function saveProduct() {
+    const editId = document.getElementById('prodEditId').value;
+    const barcode = normalizeBarcode(document.getElementById('prodBarcode').value) || ('TZS-' + Math.floor(1000 + Math.random() * 9000));
+    const name = document.getElementById('prodName').value.trim();
+    const category = document.getElementById('prodCategory').value.trim() || 'عام';
+    const cost = parseFloat(document.getElementById('prodCost').value) || 0;
+    const price = parseFloat(document.getElementById('prodPrice').value) || 0;
+    const stock = parseInt(document.getElementById('prodStock').value) || 0;
+
+    if (!name) return alert('يرجى كتابة اسم الصنف.');
+
+    if (editId) {
+      const p = STATE.products.find(x => x.id === editId);
+      Object.assign(p, { barcode, name, category, cost, price, stock });
+    } else {
+      STATE.products.unshift({ id: 'P' + Date.now(), barcode, name, category, cost, price, stock });
+    }
+
+    DB_ADAPTER.save(STATE);
+    updateLowStockBadge();
+    closeModal('productModal');
+    renderInventory();
+    renderPOS();
+  }
+
+  function deleteProduct(id) {
+    if (!confirm('حذف هذا الصنف من المستودع؟')) return;
+    STATE.products = STATE.products.filter(p => p.id !== id);
+    DB_ADAPTER.save(STATE);
+    updateLowStockBadge();
+    renderInventory();
+  }
+
+  function exportInventoryCsv() {
+    const rows = [['الباركود', 'اسم الصنف', 'التصنيف', 'التكلفة ($)', 'سعر المبيع ($)', 'الكمية']];
+    STATE.products.forEach(p => rows.push([p.barcode, `"${p.name}"`, `"${p.category}"`, p.cost, p.price, p.stock]));
+    const csvContent = '\uFEFF' + rows.map(e => e.join(',')).join('\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'TZS_Inventory_' + new Date().toISOString().slice(0, 10) + '.csv';
+    a.click();
+  }
+
+  function openBarcodeLabelModal(prodId) {
+    const p = STATE.products.find(x => x.id === prodId);
+    if (!p) return;
+    activeLabelProduct = p;
+    document.getElementById('modalLblW').value = STATE.receiptCfg.stickerW || 40;
+    document.getElementById('modalLblH').value = STATE.receiptCfg.stickerH || 25;
+    document.getElementById('barcodeLabelModal').classList.remove('hidden');
+    refreshLabelPreview();
+  }
+
+  function refreshLabelPreview() {
+    if (!activeLabelProduct) return;
+    const wMm = Math.max(20, parseFloat(document.getElementById('modalLblW').value) || 40);
+    const hMm = Math.max(15, parseFloat(document.getElementById('modalLblH').value) || 25);
+    STATE.receiptCfg.stickerW = wMm;
+    STATE.receiptCfg.stickerH = hMm;
+    DB_ADAPTER.save(STATE);
+
+    const showPrice = document.getElementById('lblShowPrice').checked;
+    const showShop = document.getElementById('lblShowShop').checked;
+
+    const box = document.getElementById('labelPreviewBox');
+    box.style.width = Math.round(wMm * 3.78) + 'px';
+    box.style.height = Math.round(hMm * 3.78) + 'px';
+
+    const lblShop = document.getElementById('lblShop');
+    const lblName = document.getElementById('lblName');
+    const lblPrice = document.getElementById('lblPrice');
+
+    lblShop.style.display = showShop ? 'block' : 'none';
+    lblShop.textContent = 'TZS — TECH ZONE STORE';
+    lblName.textContent = activeLabelProduct.name;
+    lblPrice.style.display = showPrice ? 'block' : 'none';
+    lblPrice.textContent = `$${activeLabelProduct.price} | ${formatSyp(activeLabelProduct.price)}`;
+
+    const barHeight = Math.max(20, Math.round(hMm * 1.1));
+    const barWidth = wMm <= 42 ? 1.3 : 1.7;
+    document.getElementById('lblBarcodeImg').src = generateCrispBarcodeDataUrl(activeLabelProduct.barcode, {
+      width: barWidth, height: barHeight, fontSize: 10, margin: 1
+    });
+  }
+
+  function printZebraStickers() {
+    if (!activeLabelProduct) return;
+    const wMm = STATE.receiptCfg.stickerW || 40;
+    const hMm = STATE.receiptCfg.stickerH || 25;
+    const copies = Math.min(100, Math.max(1, parseInt(document.getElementById('lblCopies').value) || 1));
+    const showPrice = document.getElementById('lblShowPrice').checked;
+    const showShop = document.getElementById('lblShowShop').checked;
+
+    const barHeight = Math.max(20, Math.round(hMm * 1.1));
+    const barWidth = wMm <= 42 ? 1.3 : 1.7;
+    const barcodeUrl = generateCrispBarcodeDataUrl(activeLabelProduct.barcode, {
+      width: barWidth, height: barHeight, fontSize: 10, margin: 1
+    });
+
+    const single = `
+      <div class="sticker-page" style="width:${wMm}mm; height:${hMm}mm; padding:1mm;">
+        ${showShop ? `<div style="font-size:7px; font-weight:900; line-height:1;">TZS — TECH ZONE STORE</div>` : ''}
+        <div style="font-size:8.5px; font-weight:800; line-height:1.1; max-width:100%; overflow:hidden; white-space:nowrap; text-overflow:ellipsis;">${activeLabelProduct.name}</div>
+        <img src="${barcodeUrl}" style="max-width:96%; max-height:${Math.round(hMm*0.52)}mm; margin:1px 0;" />
+        ${showPrice ? `<div style="font-size:8.5px; font-weight:900; line-height:1;">$${activeLabelProduct.price} | ${formatSyp(activeLabelProduct.price)}</div>` : ''}
+      </div>
+    `;
+    closeModal('barcodeLabelModal');
+    triggerPrintWithSize(single.repeat(copies), `${wMm}mm ${hMm}mm`, `${wMm}mm`);
+  }
+
+  function printZebraDeviceSticker(rep) {
+    const wMm = STATE.receiptCfg.stickerW || 40;
+    const hMm = STATE.receiptCfg.stickerH || 25;
+    const html = `
+      <div class="sticker-page" style="width:${wMm}mm; height:${hMm}mm; padding:1.5mm; border:1px solid #000; text-align:right; align-items:stretch;">
+        <div style="display:flex; justify-content:space-between; font-size:8.5px; font-weight:900; border-bottom:1px solid #000;">
+          <span>${rep.id}</span>
+          <span>${rep.custName}</span>
+        </div>
+        <div style="font-size:9px; font-weight:800; margin-top:1px;">${rep.device}</div>
+        <div style="font-size:8px; overflow:hidden; white-space:nowrap; text-overflow:ellipsis;">${rep.issue}</div>
+        <div style="font-size:8px; font-weight:900; margin-top:auto;">
+          ${rep.passcode ? 'PIN:'+rep.passcode : ''} ${rep.pattern ? 'نقش:'+rep.pattern : ''}
+        </div>
+      </div>
+    `;
+    triggerPrintWithSize(html, `${wMm}mm ${hMm}mm`, `${wMm}mm`);
+  }
+
+  function renderInventory() {
+    const privacyClass = STATE.settings.privacy ? 'privacy-blur' : '';
+    const totalValueCost = STATE.products.reduce((s, p) => s + p.cost * p.stock, 0);
+    const totalUnits = STATE.products.reduce((s, p) => s + p.stock, 0);
+    const lowCount = STATE.products.filter(p => p.stock <= 3).length;
+
+    document.getElementById('invStats').innerHTML = `
+      <div class="card p-3"><div class="text-[11px] text-slate-500">عدد الأصناف</div><div class="text-xl font-black text-[#151942]">${STATE.products.length}</div></div>
+      <div class="card p-3"><div class="text-[11px] text-slate-500">إجمالي القطع بالمستودع</div><div class="text-xl font-black text-cyan-600">${totalUnits}</div></div>
+      <div class="card p-3"><div class="text-[11px] text-slate-500">رأس مال البضاعة (تكلفة)</div><div class="text-xl font-black text-emerald-600 ${privacyClass}">$${totalValueCost.toFixed(2)}</div></div>
+      <div class="card p-3"><div class="text-[11px] text-slate-500">تنبيهات النواقص (≤ 3)</div><div class="text-xl font-black text-rose-600">${lowCount}</div></div>
+    `;
+
+    const cats = ['الكل', ...new Set(STATE.products.map(p => p.category))];
+    const catSel = document.getElementById('invCategoryFilter');
+    const prevCat = catSel.value || 'الكل';
+    catSel.innerHTML = cats.map(c => `<option value="${c}" ${prevCat===c?'selected':''}>${c}</option>`).join('');
+
+    const q = document.getElementById('invSearch').value.trim().toLowerCase();
+    const stFilter = document.getElementById('invStockFilter').value;
+    const sort = document.getElementById('invSort').value;
+
+    let items = STATE.products.filter(p => {
+      const mCat = prevCat === 'الكل' || p.category === prevCat;
+      const mQ = !q || p.name.toLowerCase().includes(q) || p.barcode.toLowerCase().includes(q);
+      const mSt = stFilter === 'all' || (stFilter === 'low' && p.stock <= 3 && p.stock > 0) || (stFilter === 'out' && p.stock === 0);
+      return mCat && mQ && mSt;
+    });
+
+    items.sort((a, b) => {
+      if (sort === 'stock_asc') return a.stock - b.stock;
+      if (sort === 'stock_desc') return b.stock - a.stock;
+      if (sort === 'price_desc') return b.price - a.price;
+      return a.name.localeCompare(b.name, 'ar');
+    });
+
+    document.getElementById('inventoryTableBody').innerHTML = items.map(p => `
+      <tr class="hover:bg-purple-50/30">
+        <td class="p-3 font-mono font-bold text-slate-600">${p.barcode}</td>
+        <td class="p-3 font-bold text-[#151942]">${p.name}</td>
+        <td class="p-3"><span class="bg-slate-100 px-2 py-0.5 rounded text-[11px]">${p.category}</span></td>
+        <td class="p-3 font-bold text-slate-500 ${privacyClass}">$${p.cost}</td>
+        <td class="p-3 font-extrabold text-purple-700">$${p.price}</td>
+        <td class="p-3"><span class="px-2 py-0.5 rounded-full font-bold ${p.stock===0?'bg-rose-100 text-rose-700':p.stock<=3?'bg-amber-100 text-amber-800':'bg-emerald-100 text-emerald-800'}">${p.stock}</span></td>
+        <td class="p-3 flex items-center gap-1.5">
+          <button onclick="openBarcodeLabelModal('${p.id}')" class="btn-tz-navy px-2.5 py-1 rounded-lg font-bold">🏷️ ستيكر Zebra</button>
+          <button onclick="openProductModal('${p.id}')" class="bg-slate-100 hover:bg-slate-200 px-2.5 py-1 rounded-lg font-bold">تعديل</button>
+          <button onclick="deleteProduct('${p.id}')" class="text-rose-600 px-2 py-1 font-bold">حذف</button>
+        </td>
+      </tr>
+    `).join('');
+  }
+
+  function getWarrantyStatus(inv) {
+    if (!inv.warrantyDays || inv.warrantyDays <= 0) return { state: 'none', label: 'بدون ضمان', remaining: 0 };
+    const end = inv.createdAt + inv.warrantyDays * 86400000;
+    const rem = Math.ceil((end - Date.now()) / 86400000);
+    if (rem > 0) return { state: 'active', label: `ساري (متبقي ${rem} يوم)`, remaining: rem };
+    return { state: 'expired', label: `منتهي منذ ${Math.abs(rem)} يوم`, remaining: rem };
+  }
+
+  function renderInvoices() {
+    const q = document.getElementById('invDocSearch').value.trim().toLowerCase();
+    const wFilter = document.getElementById('warrantyFilter').value;
+
+    const list = STATE.invoices.filter(inv => {
+      const w = getWarrantyStatus(inv);
+      const mW = wFilter === 'all' || w.state === wFilter;
+      const mQ = !q ||
+        inv.id.toLowerCase().includes(q) ||
+        inv.custName.toLowerCase().includes(q) ||
+        (inv.custPhone && inv.custPhone.includes(q)) ||
+        inv.items.some(it => it.serial && it.serial.toLowerCase().includes(q));
+      return mW && mQ;
+    });
+
+    document.getElementById('invoicesGrid').innerHTML = list.map(inv => {
+      const w = getWarrantyStatus(inv);
+      const wColor = w.state === 'active' ? 'bg-emerald-100 text-emerald-800' : w.state === 'expired' ? 'bg-rose-100 text-rose-700' : 'bg-slate-100 text-slate-600';
+      return `
+        <div class="card p-4 space-y-2.5 flex flex-col justify-between">
+          <div>
+            <div class="flex items-center justify-between">
+              <span class="font-mono font-extrabold text-xs text-purple-700">${inv.id}</span>
+              <span class="px-2 py-0.5 rounded-full text-[11px] font-bold ${wColor}">🛡️ ${w.label}</span>
+            </div>
+            <div class="font-extrabold text-sm mt-1 text-[#151942]">${inv.custName} <span class="text-xs font-normal text-slate-500">${inv.custPhone || ''}</span></div>
+            <div class="text-[11px] text-slate-400">${new Date(inv.createdAt).toLocaleString('ar-SY')}</div>
+            <div class="text-xs text-slate-600 mt-2 bg-slate-50 p-2 rounded-lg space-y-1">
+              ${inv.items.map(i => `<div>${i.name} (×${i.qty}) ${i.serial ? `<span class="font-mono text-[10px] bg-white px-1.5 py-0.2 border rounded text-purple-700">SN: ${i.serial}</span>` : ''}</div>`).join('')}
+            </div>
+          </div>
+          <div class="border-t pt-2.5 flex items-center justify-between">
+            <span class="font-black text-sm text-[#151942]">$${inv.totalUsd.toFixed(2)}</span>
+            <button onclick="openInvoiceModal('${inv.id}')" class="btn-tz-navy px-3 py-1.5 rounded-xl text-xs font-bold">عرض / طباعة / واتساب</button>
+          </div>
+        </div>
+      `;
+    }).join('');
+  }
+
+  function openInvoiceModal(invId) {
+    const inv = STATE.invoices.find(i => i.id === invId);
+    if (!inv) return;
+    activeInvoice = inv;
+    const w = getWarrantyStatus(inv);
+    const cfg = STATE.receiptCfg;
+
+    document.getElementById('mInvLogoBox').innerHTML = getLogoHtml(false);
+    document.getElementById('mInvShopName').textContent = cfg.shopName;
+    document.getElementById('mInvShopSub').textContent = cfg.shopSub;
+    document.getElementById('mInvShopContact').textContent = cfg.shopContact;
+
+    document.getElementById('mInvId').textContent = inv.id;
+    document.getElementById('mInvCust').textContent = inv.custName;
+    document.getElementById('mInvDate').textContent = new Date(inv.createdAt).toLocaleDateString('ar-SY');
+    document.getElementById('mInvPay').textContent = inv.payment;
+    document.getElementById('mInvWarranty').textContent = w.label;
+    document.getElementById('mInvTotalUsd').textContent = '$' + inv.totalUsd.toFixed(2);
+    document.getElementById('mInvTotalSyp').textContent = formatSyp(inv.totalUsd);
+
+    document.getElementById('mInvItems').innerHTML = inv.items.map(i => `
+      <tr>
+        <td class="py-1 font-bold">
+          ${i.name}
+          ${i.serial ? `<div class="text-[10px] font-mono text-purple-700">SN/IMEI: ${i.serial}</div>` : ''}
+        </td>
+        <td class="py-1 text-center">${i.qty}</td>
+        <td class="py-1 text-left font-bold">$${(i.price * i.qty).toFixed(2)}</td>
+      </tr>
+    `).join('');
+
+    document.getElementById('mInvBarcodeImg').src = generateCrispBarcodeDataUrl(inv.id, { width: 1.6, height: 36, fontSize: 11, margin: 0 });
+    const qrBox = document.getElementById('invoiceQrBox');
+    qrBox.innerHTML = '';
+    const qrTarget = cfg.showCustomQr && cfg.qrValue ? cfg.qrValue : ('TZS|' + inv.id + '|$' + inv.totalUsd);
+    new QRCode(qrBox, { text: qrTarget, width: 56, height: 56 });
+
+    document.getElementById('invoiceModal').classList.remove('hidden');
+  }
+
+  async function downloadInvoicePng() {
+    const el = document.getElementById('invoiceCaptureArea');
+    const canvas = await html2canvas(el, { scale: 2, backgroundColor: '#ffffff' });
+    const link = document.createElement('a');
+    link.download = activeInvoice.id + '_TechZoneStore.png';
+    link.href = canvas.toDataURL('image/png');
+    link.click();
+  }
+
+  function sendInvoiceWhatsApp() {
+    if (!activeInvoice) return;
+    let phone = (activeInvoice.custPhone || '').replace(/\D/g, '');
+    if (phone.startsWith('09')) phone = '963' + phone.slice(1);
+    const w = getWarrantyStatus(activeInvoice);
+    const lines = activeInvoice.items.map(i => '- ' + i.name + (i.serial ? ' [SN:' + i.serial + ']' : '') + ' (×' + i.qty + '): $' + (i.price * i.qty).toFixed(2)).join('\n');
+    const msg = '*فاتورة إلكترونية — ' + STATE.receiptCfg.shopName + '*\n' +
+      'رقم الفاتورة: *' + activeInvoice.id + '*\n' +
+      'الزبون: ' + activeInvoice.custName + '\n' +
+      '----------------\n' +
+      lines + '\n' +
+      '----------------\n' +
+      'الإجمالي: *$' + activeInvoice.totalUsd.toFixed(2) + '* (' + formatSyp(activeInvoice.totalUsd) + ')\n' +
+      'الضمان: ' + w.label + '\n' +
+      'شكراً لتعاملكم معنا!';
+    const url = phone ? ('https://wa.me/' + phone + '?text=' + encodeURIComponent(msg)) : ('https://wa.me/?text=' + encodeURIComponent(msg));
+    window.open(url, '_blank');
+  }
+
+  function buildCustomReceiptHtml(inv) {
+    const cfg = STATE.receiptCfg;
+    const w = getWarrantyStatus(inv);
+    const fSize = parseInt(cfg.fontSize) || 12;
+    const isBoxed = cfg.borderStyle === 'boxed';
+    const isCompact = cfg.borderStyle === 'compact';
+    const pad = isCompact ? '2px 0' : '4px 0';
+
+    const barcodeUrl = generateCrispBarcodeDataUrl(inv.id, { width: 1.6, height: 34, fontSize: 10, margin: 2 });
+
+    let customQrImgHtml = '';
+    if (cfg.showCustomQr && cfg.qrValue) {
+      const tempDiv = document.createElement('div');
+      new QRCode(tempDiv, { text: cfg.qrValue, width: 72, height: 72, correctLevel: QRCode.CorrectLevel.M });
+      const qrCanvas = tempDiv.querySelector('canvas');
+      if (qrCanvas) {
+        customQrImgHtml = `
+          <div style="text-align:center; margin-top:6px; padding-top:4px; border-top:1px dashed #000;">
+            <img src="${qrCanvas.toDataURL('image/png')}" style="width:68px; height:68px; display:inline-block;" />
+            ${cfg.qrLabel ? `<div style="font-size:${fSize-2}px; font-weight:700; margin-top:2px;">${cfg.qrLabel}</div>` : ''}
+          </div>
+        `;
+      }
+    }
+
+    return `
+      <div style="font-size:${fSize}px; line-height:1.4; ${isBoxed ? 'border:1.5px solid #000; padding:5px;' : ''}">
+        <div style="text-align:center; border-bottom:1.5px solid #000; padding-bottom:5px; margin-bottom:5px;">
+          ${cfg.showLogo ? `<div style="margin-bottom:2px;">${getLogoHtml(true)}</div>` : ''}
+          <div style="font-size:${fSize+3}px; font-weight:900;">${cfg.shopName}</div>
+          ${cfg.shopSub ? `<div style="font-size:${fSize-2}px;">${cfg.shopSub}</div>` : ''}
+          ${cfg.shopContact ? `<div style="font-size:${fSize-1}px; font-weight:700;" dir="ltr">${cfg.shopContact}</div>` : ''}
+        </div>
+
+        <div style="font-size:${fSize-1}px; margin-bottom:5px; ${isBoxed ? 'background:#f8fafc; padding:3px; border:1px solid #000;' : ''}">
+          <div style="display:flex; justify-content:space-between;">
+            <span><strong>رقم:</strong> ${inv.id}</span>
+            <span>${new Date(inv.createdAt).toLocaleDateString('ar-SY')}</span>
+          </div>
+          ${cfg.showCust ? `<div><strong>الزبون:</strong> ${inv.custName} ${inv.custPhone ? '('+inv.custPhone+')' : ''}</div>` : ''}
+          ${cfg.showPay ? `<div><strong>الدفع:</strong> ${inv.payment}</div>` : ''}
+        </div>
+
+        <table style="width:100%; border-collapse:collapse; font-size:${fSize-1}px; border-top:1px solid #000; border-bottom:1px solid #000;">
+          <thead>
+            <tr style="border-bottom:1px solid #000;">
+              <th style="text-align:right; padding:${pad}; ${isBoxed?'border-left:1px solid #000;':''}">الصنف</th>
+              <th style="text-align:center; padding:${pad}; ${isBoxed?'border-left:1px solid #000;':''}">العدد</th>
+              <th style="text-align:left; padding:${pad};">السعر</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${inv.items.map(i => `
+              <tr style="${isBoxed ? 'border-bottom:1px solid #cbd5e1;' : ''}">
+                <td style="padding:${pad}; ${isBoxed?'border-left:1px solid #000;':''}">
+                  ${i.name}
+                  ${i.serial ? `<div style="font-size:${fSize-3}px; font-family:monospace;">SN: ${i.serial}</div>` : ''}
+                </td>
+                <td style="text-align:center; ${isBoxed?'border-left:1px solid #000;':''}">${i.qty}</td>
+                <td style="text-align:left; font-weight:700;">$${(i.price*i.qty).toFixed(2)}</td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+
+        <div style="margin-top:5px;">
+          ${inv.discount > 0 ? `<div style="font-size:${fSize-1}px;">الحسم: -$${inv.discount.toFixed(2)}</div>` : ''}
+          <div style="display:flex; justify-content:space-between; align-items:baseline;">
+            <span style="font-weight:800;">الإجمالي:</span>
+            <span style="font-size:${fSize+3}px; font-weight:900;">$${inv.totalUsd.toFixed(2)}</span>
+          </div>
+          ${cfg.showSyp ? `<div style="text-align:left; font-size:${fSize-1}px; font-weight:700;">${formatSyp(inv.totalUsd)}</div>` : ''}
+          ${cfg.showWarranty ? `
+            <div style="margin-top:4px; padding:3px; border:1px solid #000; text-align:center; font-weight:800; font-size:${fSize-1}px;">
+              الضمان: ${w.label}
+            </div>` : ''}
+        </div>
+
+        ${cfg.showBarcode ? `<div style="text-align:center; margin-top:6px;"><img src="${barcodeUrl}" style="max-width:95%; display:inline-block;" /></div>` : ''}
+        ${customQrImgHtml}
+        ${cfg.footerNote ? `<div style="text-align:center; font-size:${fSize-2}px; margin-top:5px; font-weight:600;">${cfg.footerNote}</div>` : ''}
+      </div>
+    `;
+  }
+
+  function triggerPrintWithSize(html, pageSizeCss, containerWidthCss) {
+    document.getElementById('dynamic-page-style').innerHTML = `@media print { @page { size: ${pageSizeCss}; margin: 0; } }`;
+    const area = document.getElementById('thermal-print-area');
+    area.style.width = containerWidthCss;
+    if (pageSizeCss.includes('auto')) {
+      area.style.margin = '0 auto';
+      area.style.padding = '2mm 2.5mm 6mm 2.5mm';
+      area.style.fontWeight = '800';
+    } else {
+      area.style.margin = '0';
+      area.style.padding = '0';
+    }
+    area.innerHTML = html;
+    setTimeout(() => window.print(), 200);
+  }
+
+  function printCurrentInvoiceThermal() {
+    if (activeInvoice) printThermalInvoice(activeInvoice);
+  }
+
+  function printThermalInvoice(inv) {
+    triggerPrintWithSize(buildCustomReceiptHtml(inv), '80mm auto', '68mm');
+  }
+
+  function printThermalRepairTicket(rep) {
+    const cfg = STATE.receiptCfg;
+    const barcodeUrl = generateCrispBarcodeDataUrl(rep.id, { width: 1.6, height: 34, fontSize: 10, margin: 2 });
+
+    const html = `
+      <div style="text-align:center; border-bottom:1.5px solid #000; padding-bottom:4px; margin-bottom:5px;">
+        ${cfg.showLogo ? `<div style="margin-bottom:2px;">${getLogoHtml(true)}</div>` : ''}
+        <div style="font-size:15px; font-weight:900;">${cfg.shopName} — وصل صيانة</div>
+        <div style="font-size:11px; font-weight:700;" dir="ltr">${cfg.shopContact}</div>
+      </div>
+      <div style="font-size:11px; line-height:1.5;">
+        <div><strong>رقم الوصل:</strong> ${rep.id}</div>
+        <div><strong>التاريخ:</strong> ${new Date(rep.createdAt).toLocaleString('ar-SY')}</div>
+        <div><strong>الزبون:</strong> ${rep.custName} (${rep.custPhone || '-'})</div>
+        <div><strong>الجهاز:</strong> ${rep.device}</div>
+        ${rep.imei ? `<div><strong>IMEI:</strong> ${rep.imei}</div>` : ''}
+        <div><strong>العطل:</strong> ${rep.issue}</div>
+        <div><strong>التكلفة المتوقعة:</strong> $${rep.price} (${formatSyp(rep.price)})</div>
+      </div>
+      <div style="text-align:center; margin-top:6px;">
+        <img src="${barcodeUrl}" style="max-width:95%; display:inline-block;" />
+        <div style="font-size:9.5px; margin-top:2px;">المحل غير مسؤول عن البيانات، يرجى أخذ نسخة احتياطية.</div>
+      </div>
+      <div class="cut-line">✂️ --- ملصق الورشة (يوضع مع الجهاز) --- ✂️</div>
+      <div style="border:1.5px solid #000; padding:5px; font-size:11px;">
+        <div style="display:flex; justify-content:space-between; font-weight:900;">
+          <span>${rep.id}</span>
+          <span>${rep.custName}</span>
+        </div>
+        <div style="font-weight:800; margin-top:2px;">${rep.device}</div>
+        <div>العطل: ${rep.issue}</div>
+        <div><strong>🔒 القفل:</strong> ${rep.passcode ? 'PIN: '+rep.passcode : ''} ${rep.pattern ? 'نقش: '+rep.pattern : (!rep.passcode ? 'بدون قفل' : '')}</div>
+      </div>
+    `;
+    triggerPrintWithSize(html, '80mm auto', '68mm');
+  }
+
+  function getDailyStats(dateStr) {
+    const target = dateStr || new Date().toISOString().slice(0, 10);
+    const sameDay = ts => new Date(ts).toISOString().slice(0, 10) === target;
+
+    const dayInvoices = STATE.invoices.filter(i => sameDay(i.createdAt));
+    const dayRepairs = STATE.repairs.filter(r => r.status === 'تم التسليم' && sameDay(r.createdAt));
+    const dayExpenses = STATE.expenses.filter(e => sameDay(e.createdAt));
+
+    const cashSales = dayInvoices.filter(i => i.payment === 'كاش').reduce((s, i) => s + i.totalUsd, 0);
+    const shamSales = dayInvoices.filter(i => i.payment === 'شام كاش').reduce((s, i) => s + i.totalUsd, 0);
+    const mobileSales = dayInvoices.filter(i => i.payment.includes('سيريتل')).reduce((s, i) => s + i.totalUsd, 0);
+    const debtSales = dayInvoices.filter(i => i.payment.includes('آجل')).reduce((s, i) => s + i.totalUsd, 0);
+    const repairsTotal = dayRepairs.reduce((s, r) => s + r.price, 0);
+    const expTotal = dayExpenses.reduce((s, e) => s + e.amount, 0);
+    const netDrawerCash = cashSales + repairsTotal - expTotal;
+
+    return {
+      target, dayInvoices, dayRepairs, dayExpenses,
+      cashSales, shamSales, mobileSales, debtSales, repairsTotal, expTotal, netDrawerCash
+    };
+  }
+
+  function printZReportThermal() {
+    const dateVal = document.getElementById('zReportDate').value || new Date().toISOString().slice(0, 10);
+    const z = getDailyStats(dateVal);
+    const cfg = STATE.receiptCfg;
+
+    const html = `
+      <div style="text-align:center; border-bottom:1.5px solid #000; padding-bottom:5px; margin-bottom:6px;">
+        ${cfg.showLogo ? `<div style="margin-bottom:2px;">${getLogoHtml(true)}</div>` : ''}
+        <div style="font-size:14px; font-weight:900;">${cfg.shopName}</div>
+        <div style="font-size:12px; font-weight:900; background:#000; color:#fff; padding:2px; margin-top:3px;">تقرير الجرد اليومي (Z-REPORT)</div>
+        <div style="font-size:11px; margin-top:2px;">التاريخ: <strong>${z.target}</strong></div>
+      </div>
+      <div style="font-size:11px; line-height:1.7;">
+        <div style="display:flex; justify-content:space-between;"><span>عدد فواتير المبيعات:</span><strong>${z.dayInvoices.length}</strong></div>
+        <div style="display:flex; justify-content:space-between;"><span>مبيعات الكاش (نقدي):</span><strong>$${z.cashSales.toFixed(2)}</strong></div>
+        <div style="display:flex; justify-content:space-between;"><span>مبيعات شام كاش:</span><strong>$${z.shamSales.toFixed(2)}</strong></div>
+        <div style="display:flex; justify-content:space-between;"><span>سيريتل / MTN كاش:</span><strong>$${z.mobileSales.toFixed(2)}</strong></div>
+        <div style="display:flex; justify-content:space-between;"><span>مبيعات آجلة (ذمم):</span><strong>$${z.debtSales.toFixed(2)}</strong></div>
+        <div style="display:flex; justify-content:space-between; border-top:1px dashed #000; padding-top:3px;"><span>إيراد الصيانة المسلّمة (${z.dayRepairs.length}):</span><strong>$${z.repairsTotal.toFixed(2)}</strong></div>
+        <div style="display:flex; justify-content:space-between;"><span>مصاريف اليوم (${z.dayExpenses.length}):</span><strong>-$${z.expTotal.toFixed(2)}</strong></div>
+        <div style="display:flex; justify-content:space-between; border-top:1.5px solid #000; margin-top:4px; padding-top:4px; font-size:13px;">
+          <span>صافي النقد بالصندوق:</span><strong>$${z.netDrawerCash.toFixed(2)}</strong>
+        </div>
+        <div style="text-align:left; font-size:11px;">${formatSyp(z.netDrawerCash)}</div>
+      </div>
+      <div style="text-align:center; font-size:9.5px; margin-top:8px; border-top:1px dashed #000; padding-top:4px;">
+        وقت الطباعة: ${new Date().toLocaleTimeString('ar-SY')}
+      </div>
+    `;
+    triggerPrintWithSize(html, '80mm auto', '68mm');
+  }
+
+  function loadReceiptSettingsUI() {
+    const cfg = STATE.receiptCfg;
+    document.getElementById('cfgShopName').value = cfg.shopName;
+    document.getElementById('cfgShopSub').value = cfg.shopSub;
+    document.getElementById('cfgShopContact').value = cfg.shopContact;
+    document.getElementById('cfgFooterNote').value = cfg.footerNote;
+    document.getElementById('cfgShowLogo').checked = cfg.showLogo;
+    document.getElementById('cfgShowCust').checked = cfg.showCust;
+    document.getElementById('cfgShowPay').checked = cfg.showPay;
+    document.getElementById('cfgShowSyp').checked = cfg.showSyp;
+    document.getElementById('cfgShowWarranty').checked = cfg.showWarranty;
+    document.getElementById('cfgShowBarcode').checked = cfg.showBarcode;
+    document.getElementById('cfgShowCustomQr').checked = cfg.showCustomQr;
+    document.getElementById('cfgQrValue').value = cfg.qrValue;
+    document.getElementById('cfgQrLabel').value = cfg.qrLabel;
+    document.getElementById('cfgBorderStyle').value = cfg.borderStyle;
+    document.getElementById('cfgFontSize').value = cfg.fontSize;
+    document.getElementById('cfgStickerW').value = cfg.stickerW || 40;
+    document.getElementById('cfgStickerH').value = cfg.stickerH || 25;
+    document.getElementById('cfgSupaUrl').value = cfg.supaUrl || '';
+    document.getElementById('cfgSupaKey').value = cfg.supaKey || '';
+    document.getElementById('cfgAutoSync').checked = !!cfg.autoSync;
+    document.getElementById('cfgLogoPreview').innerHTML = getLogoHtml(false);
+    updateLiveReceiptPreview();
+  }
+
+  function readReceiptSettingsFromUI() {
+    const cfg = STATE.receiptCfg;
+    cfg.shopName = document.getElementById('cfgShopName').value;
+    cfg.shopSub = document.getElementById('cfgShopSub').value;
+    cfg.shopContact = document.getElementById('cfgShopContact').value;
+    cfg.footerNote = document.getElementById('cfgFooterNote').value;
+    cfg.showLogo = document.getElementById('cfgShowLogo').checked;
+    cfg.showCust = document.getElementById('cfgShowCust').checked;
+    cfg.showPay = document.getElementById('cfgShowPay').checked;
+    cfg.showSyp = document.getElementById('cfgShowSyp').checked;
+    cfg.showWarranty = document.getElementById('cfgShowWarranty').checked;
+    cfg.showBarcode = document.getElementById('cfgShowBarcode').checked;
+    cfg.showCustomQr = document.getElementById('cfgShowCustomQr').checked;
+    cfg.qrValue = document.getElementById('cfgQrValue').value.trim();
+    cfg.qrLabel = document.getElementById('cfgQrLabel').value.trim();
+    cfg.borderStyle = document.getElementById('cfgBorderStyle').value;
+    cfg.fontSize = document.getElementById('cfgFontSize').value;
+    cfg.stickerW = parseFloat(document.getElementById('cfgStickerW').value) || 40;
+    cfg.stickerH = parseFloat(document.getElementById('cfgStickerH').value) || 25;
+    cfg.supaUrl = document.getElementById('cfgSupaUrl').value.trim();
+    cfg.supaKey = document.getElementById('cfgSupaKey').value.trim();
+    cfg.autoSync = document.getElementById('cfgAutoSync').checked;
+  }
+
+  function updateLiveReceiptPreview() {
+    readReceiptSettingsFromUI();
+    const sampleInv = STATE.invoices[0] || {
+      id: 'INV-5001', custName: 'زبون تجريبي', custPhone: '0991134433',
+      items: [{ name: 'شاحن سريع 20W', qty: 1, price: 14, serial: '' }, { name: 'كابل تايب سي', qty: 2, price: 5, serial: '' }],
+      discount: 0, totalUsd: 24, payment: 'كاش', warrantyDays: 30, createdAt: Date.now()
+    };
+    document.getElementById('liveReceiptPreviewContainer').innerHTML = buildCustomReceiptHtml(sampleInv);
+  }
+
+  function saveReceiptSettings() {
+    readReceiptSettingsFromUI();
+    DB_ADAPTER.save(STATE);
+    applyBrandToHeader();
+    alert('تم حفظ الإعدادات بنجاح ✅');
+  }
+
+  function handleLogoUpload(event) {
+    const file = event.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = e => {
+      const img = new Image();
+      img.onload = () => {
+        const maxDim = 240;
+        let w = img.width, h = img.height;
+        if (w > maxDim || h > maxDim) {
+          if (w > h) { h = Math.round(h * maxDim / w); w = maxDim; }
+          else { w = Math.round(w * maxDim / h); h = maxDim; }
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0, w, h);
+        STATE.receiptCfg.logoDataUrl = canvas.toDataURL('image/png', 0.9);
+        DB_ADAPTER.save(STATE);
+        document.getElementById('cfgLogoPreview').innerHTML = getLogoHtml(false);
+        applyBrandToHeader();
+        updateLiveReceiptPreview();
+      };
+      img.src = e.target.result;
+    };
+    reader.readAsDataURL(file);
+  }
+
+  function resetDefaultLogo() {
+    STATE.receiptCfg.logoDataUrl = '';
+    DB_ADAPTER.save(STATE);
+    document.getElementById('cfgLogoPreview').innerHTML = getLogoHtml(false);
+    applyBrandToHeader();
+    updateLiveReceiptPreview();
+  }
+
+  function applyStickerPreset(val) {
+    if (val === 'custom') return;
+    const [w, h] = val.split('x');
+    document.getElementById('cfgStickerW').value = w;
+    document.getElementById('cfgStickerH').value = h;
+  }
+
+  function printLivePreviewReceipt() {
+    readReceiptSettingsFromUI();
+    const sampleInv = STATE.invoices[0] || {
+      id: 'INV-5001', custName: 'زبون تجريبي', custPhone: '0991134433',
+      items: [{ name: 'شاحن سريع 20W', qty: 1, price: 14, serial: '' }],
+      discount: 0, totalUsd: 14, payment: 'كاش', warrantyDays: 30, createdAt: Date.now()
+    };
+    printThermalInvoice(sampleInv);
+  }
+
+  function addExpense() {
+    const title = document.getElementById('expTitle').value.trim();
+    const amount = parseFloat(document.getElementById('expAmount').value) || 0;
+    if (!title || amount <= 0) return alert('يرجى إدخال بيان المصروف والمبلغ.');
+    STATE.expenses.unshift({ id: 'E' + Date.now(), title, amount, createdAt: Date.now() });
+    DB_ADAPTER.save(STATE);
+    document.getElementById('expTitle').value = '';
+    document.getElementById('expAmount').value = '';
+    renderFinance();
+  }
+
+  function toggleDebtPaid(id) {
+    const d = STATE.debts.find(x => x.id === id);
+    if (d) {
+      d.paid = !d.paid;
+      DB_ADAPTER.save(STATE);
+      renderFinance();
+    }
+  }
+
+  function renderFinance() {
+    const dateInput = document.getElementById('zReportDate');
+    if (!dateInput.value) dateInput.value = new Date().toISOString().slice(0, 10);
+    const z = getDailyStats(dateInput.value);
+
+    document.getElementById('dailyBreakdownCards').innerHTML = `
+      <div class="card p-3 border-r-4 border-r-emerald-500"><div class="text-[11px] text-slate-500">💵 كاش اليوم</div><div class="text-lg font-black text-emerald-700">$${z.cashSales.toFixed(2)}</div></div>
+      <div class="card p-3 border-r-4 border-r-purple-500"><div class="text-[11px] text-slate-500">📱 شام كاش اليوم</div><div class="text-lg font-black text-purple-700">$${z.shamSales.toFixed(2)}</div></div>
+      <div class="card p-3 border-r-4 border-r-cyan-500"><div class="text-[11px] text-slate-500">📲 سيريتل/MTN اليوم</div><div class="text-lg font-black text-cyan-700">$${z.mobileSales.toFixed(2)}</div></div>
+      <div class="card p-3 border-r-4 border-r-amber-500"><div class="text-[11px] text-slate-500">🔧 صيانة مسلّمة اليوم</div><div class="text-lg font-black text-amber-700">$${z.repairsTotal.toFixed(2)}</div></div>
+      <div class="card p-3 bg-[#151942] text-white"><div class="text-[11px] text-cyan-300">🏦 صافي صندوق اليوم</div><div class="text-lg font-black">$${z.netDrawerCash.toFixed(2)}</div></div>
+    `;
+
+    const privacyClass = STATE.settings.privacy ? 'privacy-blur' : '';
+    const salesTotal = STATE.invoices.reduce((s, i) => s + i.totalUsd, 0);
+    const salesProfit = STATE.invoices.reduce((s, i) => {
+      const cost = i.items.reduce((cs, it) => cs + (it.cost || 0) * it.qty, 0);
+      return s + (i.totalUsd - cost);
+    }, 0);
+    const repairProfit = STATE.repairs.filter(r => r.status === 'تم التسليم').reduce((s, r) => s + (r.price - (r.partCost || 0)), 0);
+    const expTotal = STATE.expenses.reduce((s, e) => s + e.amount, 0);
+    const netProfit = salesProfit + repairProfit - expTotal;
+
+    document.getElementById('financeSummary').innerHTML = `
+      <div class="card p-3"><div class="text-[11px] text-slate-500">إجمالي المبيعات التراكمي</div><div class="text-xl font-black text-purple-700">$${salesTotal.toFixed(2)}</div></div>
+      <div class="card p-3"><div class="text-[11px] text-slate-500">إجمالي المصاريف</div><div class="text-xl font-black text-rose-600">$${expTotal.toFixed(2)}</div></div>
+      <div class="card p-3"><div class="text-[11px] text-slate-500">ديون غير مسددة</div><div class="text-xl font-black text-amber-600">$${STATE.debts.filter(d=>!d.paid).reduce((s,d)=>s+d.amount,0).toFixed(2)}</div></div>
+      <div class="card p-3"><div class="text-[11px] text-slate-500">صافي الربح الفعلي</div><div class="text-xl font-black text-emerald-600 ${privacyClass}">$${netProfit.toFixed(2)}</div></div>
+    `;
+
+    document.getElementById('expensesList').innerHTML = STATE.expenses.map(e => `
+      <div class="py-2 flex items-center justify-between">
+        <div><div class="font-bold">${e.title}</div><div class="text-[10px] text-slate-400">${new Date(e.createdAt).toLocaleDateString('ar-SY')}</div></div>
+        <span class="font-extrabold text-rose-600">-$${e.amount.toFixed(2)}</span>
+      </div>
+    `).join('');
+
+    document.getElementById('debtsList').innerHTML = STATE.debts.map(d => `
+      <div class="py-2.5 flex items-center justify-between">
+        <div>
+          <div class="font-bold ${d.paid ? 'line-through text-slate-400' : ''}">${d.name} (${d.phone || '-'})</div>
+          <div class="text-[11px] text-slate-500">${d.note}</div>
+        </div>
+        <div class="flex items-center gap-2">
+          <span class="font-black ${d.paid ? 'text-emerald-600' : 'text-amber-700'}">$${d.amount.toFixed(2)}</span>
+          <button onclick="toggleDebtPaid('${d.id}')" class="px-2.5 py-1 rounded-lg font-bold ${d.paid ? 'bg-emerald-100 text-emerald-800' : 'btn-tz-navy'}">
+            ${d.paid ? '✓ مسدد' : 'تسديد'}
+          </button>
+        </div>
+      </div>
+    `).join('');
+  }
+
+  function exportBackup() {
+    const blob = new Blob([JSON.stringify(STATE, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'TZS_TechZoneStore_Backup_' + new Date().toISOString().slice(0,10) + '.json';
+    a.click();
+  }
+
+  function importBackup(event) {
+    const file = event.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = e => {
+      try {
+        const data = JSON.parse(e.target.result);
+        if (data && data.products) {
+          STATE = data;
+          DB_ADAPTER.save(STATE);
+          location.reload();
+        }
+      } catch (err) { alert('ملف النسخة الاحتياطية غير صالح.'); }
+    };
+    reader.readAsText(file);
+  }
+
+  function resetAllDemoData() {
+    if (!confirm('تحذير: سيتم مسح جميع الفواتير، الأجهزة، المصاريف، والديون التجريبية نهائياً. هل تريد المتابعة؟')) return;
+    const keepProducts = confirm('هل تريد الاحتفاظ بأصناف المستودع الحالية وتصفير المبيعات والصيانة فقط؟\n(موافق = إبقاء الأصناف | إلغاء = مسح كل شيء بالكامل)');
+    STATE.invoices = [];
+    STATE.repairs = [];
+    STATE.expenses = [];
+    STATE.debts = [];
+    if (!keepProducts) STATE.products = [];
+    DB_ADAPTER.save(STATE);
+    alert('تم تصفير البيانات بنجاح! النظام جاهز للعمل الفعلي ✅');
+    location.reload();
+  }
+
+  window.addEventListener('DOMContentLoaded', () => {
+    applyBrandToHeader();
+    document.getElementById('exchangeRateInput').value = STATE.settings.exchangeRate;
+    document.getElementById('autoPrintToggle').checked = STATE.settings.autoPrint;
+
+    const barcodeInput = document.getElementById('globalBarcodeInput');
+    barcodeInput.addEventListener('keydown', e => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        handleSmartBarcodeScan(barcodeInput.value);
+        barcodeInput.value = '';
+      }
+    });
+
+    document.addEventListener('keydown', e => {
+      if (e.key === 'F2') {
+        e.preventDefault();
+        barcodeInput.focus();
+        barcodeInput.select();
+      }
+      if (e.key === 'F4') {
+        e.preventDefault();
+        togglePrivacy();
+      }
+    });
+
+    initPatternPad();
+    renderPOS();
+    renderCart();
+    renderRepairs();
+  });
+</script>
+</body>
+</html>

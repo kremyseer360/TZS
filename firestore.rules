@@ -1,0 +1,590 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Hardened Global Helpers
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true && request.auth.token.email is string;
+    }
+
+    function isOwnerEmail() {
+      return isVerified() && request.auth.token.email.lower() == 'kremyseer360@gmail.com';
+    }
+
+    function staffDocExists() {
+      return exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function staffDoc() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isActiveStaff() {
+      return isOwnerEmail() || (isVerified() && staffDocExists() && staffDoc().active == true);
+    }
+
+    function isAdmin() {
+      return isOwnerEmail() || (isVerified() && staffDocExists() && staffDoc().active == true && staffDoc().role == 'admin');
+    }
+
+    function isCashier() {
+      return isVerified() && staffDocExists() && staffDoc().active == true && staffDoc().role == 'cashier';
+    }
+
+    function isTechnician() {
+      return isVerified() && staffDocExists() && staffDoc().active == true && staffDoc().role == 'technician';
+    }
+
+    function isValidRole(r) {
+      return r in ['admin', 'cashier', 'technician'];
+    }
+
+    function isValidNum(n) {
+      return n is int || n is float;
+    }
+
+    // Connection probe document (read-only)
+    match /test/{docId} {
+      allow get: if isValidId(docId) && isSignedIn();
+    }
+
+    // 3. Staff Users (PII-isolated RBAC source of truth)
+    function isValidStaffUser(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'active', 'inviteId', 'serverCreatedAt', 'serverUpdatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'active', 'inviteId', 'serverCreatedAt', 'serverUpdatedAt']) &&
+        isValidId(data.uid) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+        isValidRole(data.role) &&
+        data.active is bool &&
+        data.inviteId is string && data.inviteId.size() <= 128 &&
+        data.serverCreatedAt is timestamp &&
+        data.serverUpdatedAt is timestamp;
+    }
+
+    function isValidInviteClaim(data) {
+      return data.inviteId is string &&
+        data.inviteId.size() >= 1 &&
+        data.inviteId.size() <= 128 &&
+        exists(/databases/$(database)/documents/teamInvites/$(data.inviteId)) &&
+        get(/databases/$(database)/documents/teamInvites/$(data.inviteId)).data.email == request.auth.token.email.lower() &&
+        get(/databases/$(database)/documents/teamInvites/$(data.inviteId)).data.active == true &&
+        data.role == get(/databases/$(database)/documents/teamInvites/$(data.inviteId)).data.role;
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isVerified() && (userId == request.auth.uid || isAdmin());
+      allow list: if isAdmin() && resource.data.uid is string;
+      allow create: if isValidId(userId) &&
+        isVerified() &&
+        isValidStaffUser(incoming()) &&
+        incoming().uid == userId &&
+        incoming().uid == request.auth.uid &&
+        incoming().email == request.auth.token.email.lower() &&
+        incoming().active == true &&
+        incoming().serverCreatedAt == request.time &&
+        incoming().serverUpdatedAt == request.time &&
+        (
+          (isOwnerEmail() && incoming().role == 'admin') ||
+          isValidInviteClaim(incoming())
+        );
+      allow update: if isValidId(userId) &&
+        isVerified() &&
+        isValidStaffUser(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().email == existing().email &&
+        incoming().inviteId == existing().inviteId &&
+        incoming().serverCreatedAt == existing().serverCreatedAt &&
+        incoming().serverUpdatedAt == request.time &&
+        (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'active', 'serverUpdatedAt'])) ||
+          (userId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'serverUpdatedAt']))
+        );
+      allow delete: if isValidId(userId) && isAdmin() && userId != request.auth.uid;
+    }
+
+    // 4. Team Invites (Admin-managed email allowlist)
+    function isValidTeamInvite(data) {
+      return data.keys().hasAll(['id', 'email', 'displayName', 'role', 'active', 'createdByUid', 'serverCreatedAt', 'serverUpdatedAt']) &&
+        data.keys().hasOnly(['id', 'email', 'displayName', 'role', 'active', 'createdByUid', 'serverCreatedAt', 'serverUpdatedAt']) &&
+        isValidId(data.id) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+        isValidRole(data.role) &&
+        data.active is bool &&
+        data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 &&
+        data.serverCreatedAt is timestamp &&
+        data.serverUpdatedAt is timestamp;
+    }
+
+    match /teamInvites/{inviteId} {
+      allow get: if isValidId(inviteId) && isVerified() && (isAdmin() || existing().email == request.auth.token.email.lower());
+      allow list: if isVerified() && (isAdmin() || resource.data.email == request.auth.token.email.lower());
+      allow create: if isValidId(inviteId) &&
+        isAdmin() &&
+        isValidTeamInvite(incoming()) &&
+        incoming().id == inviteId &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().serverCreatedAt == request.time &&
+        incoming().serverUpdatedAt == request.time;
+      allow update: if isValidId(inviteId) &&
+        isAdmin() &&
+        isValidTeamInvite(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdByUid == existing().createdByUid &&
+        incoming().serverCreatedAt == existing().serverCreatedAt &&
+        incoming().serverUpdatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['email', 'displayName', 'role', 'active', 'serverUpdatedAt']);
+      allow delete: if isValidId(inviteId) && isAdmin();
+    }
+
+    // 5. Shop Configuration (Singleton config)
+    function isValidShopConfig(data) {
+      return data.keys().hasAll(['exchangeRate', 'primaryCurrency', 'autoPrint', 'privacy', 'shopName', 'updatedByUid', 'serverCreatedAt', 'serverUpdatedAt']) &&
+        data.keys().hasOnly([
+          'exchangeRate', 'primaryCurrency', 'autoPrint', 'privacy',
+          'shopName', 'shopSub', 'shopContact', 'footerNote',
+          'logoDataUrl', 'thermalLogoDataUrl', 'thermalLogoMode',
+          'thermalLogoWidthMm', 'thermalDarkness',
+          'showLogo', 'showCust', 'showPay', 'showSyp', 'showWarranty',
+          'showBarcode', 'showCustomQr', 'qrValue', 'qrLabel',
+          'borderStyle', 'fontSize', 'stickerW', 'stickerH',
+          'migrationDone', 'updatedByUid', 'serverCreatedAt', 'serverUpdatedAt'
+        ]) &&
+        isValidNum(data.exchangeRate) && data.exchangeRate >= 1 &&
+        data.primaryCurrency in ['SYP', 'USD'] &&
+        data.autoPrint is bool &&
+        data.privacy is bool &&
+        data.shopName is string && data.shopName.size() >= 1 && data.shopName.size() <= 80 &&
+        (!('shopSub' in data) || (data.shopSub is string && data.shopSub.size() <= 180)) &&
+        (!('shopContact' in data) || (data.shopContact is string && data.shopContact.size() <= 100)) &&
+        (!('footerNote' in data) || (data.footerNote is string && data.footerNote.size() <= 200)) &&
+        (!('logoDataUrl' in data) || (data.logoDataUrl is string && data.logoDataUrl.size() <= 250000)) &&
+        (!('thermalLogoDataUrl' in data) || (data.thermalLogoDataUrl is string && data.thermalLogoDataUrl.size() <= 250000)) &&
+        (!('thermalLogoMode' in data) || data.thermalLogoMode in ['grayscale', 'crisp', 'dither']) &&
+        (!('thermalLogoWidthMm' in data) || (isValidNum(data.thermalLogoWidthMm) && data.thermalLogoWidthMm >= 40 && data.thermalLogoWidthMm <= 66)) &&
+        (!('thermalDarkness' in data) || (isValidNum(data.thermalDarkness) && data.thermalDarkness >= 80 && data.thermalDarkness <= 180)) &&
+        (!('showLogo' in data) || data.showLogo is bool) &&
+        (!('showCust' in data) || data.showCust is bool) &&
+        (!('showPay' in data) || data.showPay is bool) &&
+        (!('showSyp' in data) || data.showSyp is bool) &&
+        (!('showWarranty' in data) || data.showWarranty is bool) &&
+        (!('showBarcode' in data) || data.showBarcode is bool) &&
+        (!('showCustomQr' in data) || data.showCustomQr is bool) &&
+        (!('qrValue' in data) || (data.qrValue is string && data.qrValue.size() <= 300)) &&
+        (!('qrLabel' in data) || (data.qrLabel is string && data.qrLabel.size() <= 120)) &&
+        (!('borderStyle' in data) || data.borderStyle in ['classic', 'boxed', 'compact']) &&
+        (!('fontSize' in data) || data.fontSize in ['11', '12', '13']) &&
+        (!('stickerW' in data) || (isValidNum(data.stickerW) && data.stickerW >= 15 && data.stickerW <= 120)) &&
+        (!('stickerH' in data) || (isValidNum(data.stickerH) && data.stickerH >= 15 && data.stickerH <= 160)) &&
+        (!('migrationDone' in data) || data.migrationDone is bool) &&
+        data.updatedByUid is string && data.updatedByUid.size() >= 1 && data.updatedByUid.size() <= 128 &&
+        data.serverCreatedAt is timestamp &&
+        data.serverUpdatedAt is timestamp;
+    }
+
+    match /shopConfig/{configId} {
+      allow get: if isValidId(configId) && isActiveStaff();
+      allow list: if isActiveStaff() && resource.data.shopName is string;
+      allow create: if isValidId(configId) &&
+        isAdmin() &&
+        isValidShopConfig(incoming()) &&
+        incoming().updatedByUid == request.auth.uid &&
+        incoming().serverCreatedAt == request.time &&
+        incoming().serverUpdatedAt == request.time;
+      allow update: if isValidId(configId) &&
+        isAdmin() &&
+        isValidShopConfig(incoming()) &&
+        incoming().updatedByUid == request.auth.uid &&
+        incoming().serverCreatedAt == existing().serverCreatedAt &&
+        incoming().serverUpdatedAt == request.time;
+      allow delete: if false;
+    }
+
+    // 6. Products / Inventory
+    function isValidProduct(data) {
+      return data.keys().hasAll(['id', 'barcode', 'name', 'category', 'cost', 'price', 'stock', 'updatedByUid', 'serverCreatedAt', 'serverUpdatedAt']) &&
+        data.keys().hasOnly(['id', 'barcode', 'name', 'category', 'cost', 'price', 'stock', 'updatedByUid', 'serverCreatedAt', 'serverUpdatedAt']) &&
+        isValidId(data.id) &&
+        data.barcode is string && data.barcode.size() >= 1 && data.barcode.size() <= 64 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 140 &&
+        data.category is string && data.category.size() >= 1 && data.category.size() <= 60 &&
+        isValidNum(data.cost) && data.cost >= 0 &&
+        isValidNum(data.price) && data.price >= 0 &&
+        isValidNum(data.stock) && data.stock >= 0 &&
+        data.updatedByUid is string && data.updatedByUid.size() >= 1 && data.updatedByUid.size() <= 128 &&
+        data.serverCreatedAt is timestamp &&
+        data.serverUpdatedAt is timestamp;
+    }
+
+    match /products/{productId} {
+      allow get: if isValidId(productId) && isActiveStaff();
+      allow list: if isActiveStaff() && resource.data.id is string;
+      allow create: if isValidId(productId) &&
+        isAdmin() &&
+        isValidProduct(incoming()) &&
+        incoming().id == productId &&
+        incoming().updatedByUid == request.auth.uid &&
+        incoming().serverCreatedAt == request.time &&
+        incoming().serverUpdatedAt == request.time;
+      allow update: if isValidId(productId) &&
+        isActiveStaff() &&
+        isValidProduct(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().updatedByUid == request.auth.uid &&
+        incoming().serverCreatedAt == existing().serverCreatedAt &&
+        incoming().serverUpdatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            (isCashier() || isTechnician()) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['stock', 'updatedByUid', 'serverUpdatedAt']) &&
+            incoming().stock >= 0 &&
+            incoming().stock <= existing().stock
+          )
+        );
+      allow delete: if isValidId(productId) && isAdmin();
+    }
+
+    // 7. Repair Orders
+    function isValidRepairOrder(data) {
+      return data.keys().hasAll([
+          'id', 'custName', 'device', 'issue', 'price', 'depositUsd', 'partCost',
+          'checks', 'status', 'createdByUid', 'createdAtMs', 'serverCreatedAt', 'serverUpdatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'custName', 'custPhone', 'device', 'imei', 'issue', 'price',
+          'depositUsd', 'accessories', 'conditionNote', 'estimatedDelivery',
+          'partId', 'partCost', 'passcode', 'pattern', 'checks', 'status',
+          'billedInvoiceId', 'warrantyDays', 'assignedTech',
+          'createdByUid', 'createdByName', 'createdAtMs', 'serverCreatedAt', 'serverUpdatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.custName is string && data.custName.size() >= 1 && data.custName.size() <= 100 &&
+        (!('custPhone' in data) || (data.custPhone is string && data.custPhone.size() <= 40)) &&
+        data.device is string && data.device.size() >= 1 && data.device.size() <= 120 &&
+        (!('imei' in data) || (data.imei is string && data.imei.size() <= 64)) &&
+        data.issue is string && data.issue.size() >= 1 && data.issue.size() <= 400 &&
+        isValidNum(data.price) && data.price >= 0 &&
+        isValidNum(data.depositUsd) && data.depositUsd >= 0 &&
+        isValidNum(data.partCost) && data.partCost >= 0 &&
+        (!('accessories' in data) || (data.accessories is string && data.accessories.size() <= 200)) &&
+        (!('conditionNote' in data) || (data.conditionNote is string && data.conditionNote.size() <= 240)) &&
+        (!('estimatedDelivery' in data) || (data.estimatedDelivery is string && data.estimatedDelivery.size() <= 40)) &&
+        (!('partId' in data) || (data.partId is string && data.partId.size() <= 128)) &&
+        (!('passcode' in data) || (data.passcode is string && data.passcode.size() <= 32)) &&
+        (!('pattern' in data) || (data.pattern is string && data.pattern.size() <= 40)) &&
+        data.checks is list && data.checks.size() <= 20 &&
+        (data.checks.size() == 0 || (data.checks[0] is string && data.checks[0].size() <= 60)) &&
+        data.status in ['قيد الفحص', 'بانتظار قطعة', 'جاهز للتسليم', 'تم التسليم', 'ملغي'] &&
+        (!('billedInvoiceId' in data) || (data.billedInvoiceId is string && data.billedInvoiceId.size() <= 128)) &&
+        (!('warrantyDays' in data) || (isValidNum(data.warrantyDays) && data.warrantyDays >= 0)) &&
+        (!('assignedTech' in data) || (data.assignedTech is string && data.assignedTech.size() <= 80)) &&
+        data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 &&
+        (!('createdByName' in data) || (data.createdByName is string && data.createdByName.size() <= 80)) &&
+        isValidNum(data.createdAtMs) && data.createdAtMs > 0 &&
+        data.serverCreatedAt is timestamp &&
+        data.serverUpdatedAt is timestamp;
+    }
+
+    match /repairs/{repairId} {
+      allow get: if isValidId(repairId) && isActiveStaff();
+      allow list: if isActiveStaff() && resource.data.id is string;
+      allow create: if isValidId(repairId) &&
+        isActiveStaff() &&
+        isValidRepairOrder(incoming()) &&
+        incoming().id == repairId &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().serverCreatedAt == request.time &&
+        incoming().serverUpdatedAt == request.time;
+      allow update: if isValidId(repairId) &&
+        isActiveStaff() &&
+        isValidRepairOrder(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdByUid == existing().createdByUid &&
+        incoming().createdAtMs == existing().createdAtMs &&
+        incoming().serverCreatedAt == existing().serverCreatedAt &&
+        incoming().serverUpdatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            existing().status != 'تم التسليم' &&
+            existing().status != 'ملغي' &&
+            (
+              (
+                isCashier() &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['status', 'billedInvoiceId', 'warrantyDays', 'serverUpdatedAt'])
+              ) ||
+              (
+                isTechnician() &&
+                incoming().status != 'تم التسليم' &&
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'status', 'issue', 'price', 'partId', 'partCost', 'checks',
+                  'accessories', 'conditionNote', 'estimatedDelivery', 'assignedTech', 'serverUpdatedAt'
+                ])
+              )
+            )
+          )
+        );
+      allow delete: if isValidId(repairId) && isAdmin();
+    }
+
+    // 8. Invoices (POS Sales & Repair Billing)
+    function isValidInvoice(data) {
+      return data.keys().hasAll([
+          'id', 'custName', 'items', 'discount', 'discountPct', 'totalUsd',
+          'payment', 'warrantyDays', 'status', 'createdByUid', 'createdAtMs',
+          'serverCreatedAt', 'serverUpdatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'custName', 'custPhone', 'items', 'discount', 'discountPct',
+          'totalUsd', 'payment', 'warrantyDays', 'currencyMode', 'exchangeRateAtSale',
+          'repairId', 'status', 'returnReason', 'returnedByUid', 'returnedAtMs',
+          'createdByUid', 'createdByName', 'createdAtMs', 'serverCreatedAt', 'serverUpdatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.custName is string && data.custName.size() >= 1 && data.custName.size() <= 100 &&
+        (!('custPhone' in data) || (data.custPhone is string && data.custPhone.size() <= 40)) &&
+        data.items is list && data.items.size() >= 1 && data.items.size() <= 100 && data.items[0] is map &&
+        isValidNum(data.discount) && data.discount >= 0 &&
+        isValidNum(data.discountPct) && data.discountPct >= 0 && data.discountPct <= 100 &&
+        isValidNum(data.totalUsd) && data.totalUsd >= 0 &&
+        data.payment is string && data.payment.size() >= 1 && data.payment.size() <= 60 &&
+        isValidNum(data.warrantyDays) && data.warrantyDays >= 0 &&
+        (!('currencyMode' in data) || data.currencyMode in ['syp', 'usd', 'both']) &&
+        (!('exchangeRateAtSale' in data) || (isValidNum(data.exchangeRateAtSale) && data.exchangeRateAtSale >= 1)) &&
+        (!('repairId' in data) || (data.repairId is string && data.repairId.size() <= 128)) &&
+        data.status in ['active', 'returned'] &&
+        (!('returnReason' in data) || (data.returnReason is string && data.returnReason.size() <= 200)) &&
+        (!('returnedByUid' in data) || (data.returnedByUid is string && data.returnedByUid.size() <= 128)) &&
+        (!('returnedAtMs' in data) || (isValidNum(data.returnedAtMs) && data.returnedAtMs >= 0)) &&
+        data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 &&
+        (!('createdByName' in data) || (data.createdByName is string && data.createdByName.size() <= 80)) &&
+        isValidNum(data.createdAtMs) && data.createdAtMs > 0 &&
+        data.serverCreatedAt is timestamp &&
+        data.serverUpdatedAt is timestamp;
+    }
+
+    match /invoices/{invoiceId} {
+      allow get: if isValidId(invoiceId) && isActiveStaff();
+      allow list: if isActiveStaff() && resource.data.id is string;
+      allow create: if isValidId(invoiceId) &&
+        isValidInvoice(incoming()) &&
+        incoming().id == invoiceId &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().serverCreatedAt == request.time &&
+        incoming().serverUpdatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            isCashier() &&
+            incoming().status == 'active' &&
+            incoming().discountPct <= 5
+          )
+        );
+      allow update: if isValidId(invoiceId) &&
+        isAdmin() &&
+        isValidInvoice(incoming()) &&
+        existing().status == 'active' &&
+        incoming().status == 'returned' &&
+        incoming().id == existing().id &&
+        incoming().createdByUid == existing().createdByUid &&
+        incoming().createdAtMs == existing().createdAtMs &&
+        incoming().serverCreatedAt == existing().serverCreatedAt &&
+        incoming().serverUpdatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'returnReason', 'returnedByUid', 'returnedAtMs', 'serverUpdatedAt']);
+      allow delete: if isValidId(invoiceId) && isAdmin();
+    }
+
+    // 9. Expenses
+    function isValidExpense(data) {
+      return data.keys().hasAll(['id', 'title', 'amount', 'createdByUid', 'createdAtMs', 'serverCreatedAt', 'serverUpdatedAt']) &&
+        data.keys().hasOnly(['id', 'title', 'amount', 'createdByUid', 'createdByName', 'createdAtMs', 'serverCreatedAt', 'serverUpdatedAt']) &&
+        isValidId(data.id) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
+        isValidNum(data.amount) && data.amount > 0 &&
+        data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 &&
+        (!('createdByName' in data) || (data.createdByName is string && data.createdByName.size() <= 80)) &&
+        isValidNum(data.createdAtMs) && data.createdAtMs > 0 &&
+        data.serverCreatedAt is timestamp &&
+        data.serverUpdatedAt is timestamp;
+    }
+
+    match /expenses/{expenseId} {
+      allow get: if isValidId(expenseId) && isActiveStaff();
+      allow list: if isActiveStaff() && resource.data.id is string;
+      allow create: if isValidId(expenseId) &&
+        (isAdmin() || isCashier()) &&
+        isValidExpense(incoming()) &&
+        incoming().id == expenseId &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().serverCreatedAt == request.time &&
+        incoming().serverUpdatedAt == request.time;
+      allow update: if isValidId(expenseId) &&
+        isAdmin() &&
+        isValidExpense(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdByUid == existing().createdByUid &&
+        incoming().createdAtMs == existing().createdAtMs &&
+        incoming().serverCreatedAt == existing().serverCreatedAt &&
+        incoming().serverUpdatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['title', 'amount', 'serverUpdatedAt']);
+      allow delete: if isValidId(expenseId) && isAdmin();
+    }
+
+    // 10. Debts / Customer Receivables
+    function isValidDebt(data) {
+      return data.keys().hasAll(['id', 'name', 'amount', 'paidAmount', 'paid', 'payments', 'createdByUid', 'createdAtMs', 'serverCreatedAt', 'serverUpdatedAt']) &&
+        data.keys().hasOnly(['id', 'name', 'phone', 'amount', 'paidAmount', 'note', 'paid', 'payments', 'invoiceId', 'createdByUid', 'createdAtMs', 'serverCreatedAt', 'serverUpdatedAt']) &&
+        isValidId(data.id) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+        (!('phone' in data) || (data.phone is string && data.phone.size() <= 40)) &&
+        isValidNum(data.amount) && data.amount >= 0 &&
+        isValidNum(data.paidAmount) && data.paidAmount >= 0 && data.paidAmount <= data.amount &&
+        (!('note' in data) || (data.note is string && data.note.size() <= 240)) &&
+        data.paid is bool &&
+        data.payments is list && data.payments.size() <= 50 &&
+        (data.payments.size() == 0 || data.payments[0] is map) &&
+        (!('invoiceId' in data) || (data.invoiceId is string && data.invoiceId.size() <= 128)) &&
+        data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 &&
+        isValidNum(data.createdAtMs) && data.createdAtMs > 0 &&
+        data.serverCreatedAt is timestamp &&
+        data.serverUpdatedAt is timestamp;
+    }
+
+    match /debts/{debtId} {
+      allow get: if isValidId(debtId) && isActiveStaff();
+      allow list: if isActiveStaff() && resource.data.id is string;
+      allow create: if isValidId(debtId) &&
+        (isAdmin() || isCashier()) &&
+        isValidDebt(incoming()) &&
+        incoming().id == debtId &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().serverCreatedAt == request.time &&
+        incoming().serverUpdatedAt == request.time;
+      allow update: if isValidId(debtId) &&
+        isValidDebt(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdByUid == existing().createdByUid &&
+        incoming().createdAtMs == existing().createdAtMs &&
+        incoming().serverCreatedAt == existing().serverCreatedAt &&
+        incoming().serverUpdatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            isCashier() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['paidAmount', 'paid', 'payments', 'serverUpdatedAt']) &&
+            incoming().paidAmount >= existing().paidAmount &&
+            incoming().paidAmount <= existing().amount
+          )
+        );
+      allow delete: if isValidId(debtId) && isAdmin();
+    }
+
+    // 11. Cash Shifts
+    function isValidShift(data) {
+      return data.keys().hasAll(['id', 'openedByUid', 'openedByName', 'openingCashUsd', 'openedAtMs', 'status', 'serverCreatedAt', 'serverUpdatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'openedByUid', 'openedByName', 'openingCashUsd', 'openedAtMs',
+          'closedByUid', 'closedByName', 'closingCashUsd', 'expectedCashUsd',
+          'closedAtMs', 'notes', 'status', 'serverCreatedAt', 'serverUpdatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.openedByUid is string && data.openedByUid.size() >= 1 && data.openedByUid.size() <= 128 &&
+        data.openedByName is string && data.openedByName.size() >= 1 && data.openedByName.size() <= 80 &&
+        isValidNum(data.openingCashUsd) && data.openingCashUsd >= 0 &&
+        isValidNum(data.openedAtMs) && data.openedAtMs > 0 &&
+        (!('closedByUid' in data) || (data.closedByUid is string && data.closedByUid.size() <= 128)) &&
+        (!('closedByName' in data) || (data.closedByName is string && data.closedByName.size() <= 80)) &&
+        (!('closingCashUsd' in data) || (isValidNum(data.closingCashUsd) && data.closingCashUsd >= 0)) &&
+        (!('expectedCashUsd' in data) || isValidNum(data.expectedCashUsd)) &&
+        (!('closedAtMs' in data) || (isValidNum(data.closedAtMs) && data.closedAtMs >= 0)) &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 240)) &&
+        data.status in ['open', 'closed'] &&
+        data.serverCreatedAt is timestamp &&
+        data.serverUpdatedAt is timestamp;
+    }
+
+    match /shifts/{shiftId} {
+      allow get: if isValidId(shiftId) && isActiveStaff();
+      allow list: if isActiveStaff() && resource.data.id is string;
+      allow create: if isValidId(shiftId) &&
+        (isAdmin() || isCashier()) &&
+        isValidShift(incoming()) &&
+        incoming().id == shiftId &&
+        incoming().status == 'open' &&
+        incoming().openedByUid == request.auth.uid &&
+        incoming().serverCreatedAt == request.time &&
+        incoming().serverUpdatedAt == request.time;
+      allow update: if isValidId(shiftId) &&
+        isValidShift(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().openedByUid == existing().openedByUid &&
+        incoming().openedAtMs == existing().openedAtMs &&
+        incoming().serverCreatedAt == existing().serverCreatedAt &&
+        incoming().serverUpdatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            isCashier() &&
+            existing().status == 'open' &&
+            incoming().status == 'closed' &&
+            incoming().closedByUid == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'closedByUid', 'closedByName', 'closingCashUsd',
+              'expectedCashUsd', 'closedAtMs', 'notes', 'serverUpdatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(shiftId) && isAdmin();
+    }
+
+    // 12. Append-Only Audit Logs
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['id', 'actorUid', 'actorName', 'actorRole', 'action', 'summary', 'createdAtMs', 'serverCreatedAt']) &&
+        data.keys().hasOnly(['id', 'actorUid', 'actorName', 'actorRole', 'action', 'targetId', 'summary', 'amountUsd', 'createdAtMs', 'serverCreatedAt']) &&
+        isValidId(data.id) &&
+        data.actorUid is string && data.actorUid.size() >= 1 && data.actorUid.size() <= 128 &&
+        data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 80 &&
+        data.actorRole in ['admin', 'cashier', 'technician'] &&
+        data.action is string && data.action.size() >= 1 && data.action.size() <= 80 &&
+        (!('targetId' in data) || (data.targetId is string && data.targetId.size() <= 128)) &&
+        data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 280 &&
+        (!('amountUsd' in data) || isValidNum(data.amountUsd)) &&
+        isValidNum(data.createdAtMs) && data.createdAtMs > 0 &&
+        data.serverCreatedAt is timestamp;
+    }
+
+    match /auditLogs/{logId} {
+      allow get: if isValidId(logId) && isAdmin();
+      allow list: if isAdmin() && resource.data.actorUid is string;
+      allow create: if isValidId(logId) &&
+        isActiveStaff() &&
+        isValidAuditLog(incoming()) &&
+        incoming().id == logId &&
+        incoming().actorUid == request.auth.uid &&
+        incoming().serverCreatedAt == request.time;
+      allow update, delete: if false;
+    }
+  }
+}

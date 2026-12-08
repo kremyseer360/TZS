@@ -1,0 +1,621 @@
+import React, { useEffect, useState } from 'react';
+import { Cloud, Download, Printer, RotateCcw, Save, Trash2, Upload, Volume2 } from 'lucide-react';
+import type { ReceiptConfig, StaffUser, StoreState, ThermalLogoMode } from '../../types';
+import {
+  getScreenLogoUrl,
+  getThermalLogoUrl,
+  processLogoForThermal,
+  processUploadedLogoTransparent,
+  TZS_TRANSPARENT_LOGO,
+} from '../../utils/logoProcessor';
+import { buildCustomReceiptHtml } from '../../utils/printEngine';
+import { playAccountingSound } from '../../utils/soundEngine';
+
+interface SettingsViewProps {
+  state: StoreState;
+  staff: StaffUser;
+  cloudStatus: string;
+  onSaveReceiptCfg: (cfg: ReceiptConfig) => void;
+  onPrintTestReceipt: (cfg: ReceiptConfig) => void;
+  onExportBackup: () => void;
+  onImportBackup: (file: File) => void;
+  onRequestResetDemo: () => void;
+}
+
+export const SettingsView: React.FC<SettingsViewProps> = ({
+  state,
+  staff,
+  cloudStatus,
+  onSaveReceiptCfg,
+  onPrintTestReceipt,
+  onExportBackup,
+  onImportBackup,
+  onRequestResetDemo,
+}) => {
+  const [cfg, setCfg] = useState<ReceiptConfig>(state.receiptCfg);
+  const [previewHtml, setPreviewHtml] = useState('');
+
+  useEffect(() => {
+    setCfg(state.receiptCfg);
+  }, [state.receiptCfg]);
+
+  useEffect(() => {
+    let active = true;
+    const sampleInv = state.invoices[0] || {
+      id: 'INV-5001',
+      custName: 'زبون تجريبي',
+      custPhone: '0991134433',
+      items: [
+        { id: 'P1', name: 'شاحن سريع 20W', qty: 1, price: 14, cost: 8, isService: false, serial: '' },
+        { id: 'P2', name: 'كابل تايب سي', qty: 2, price: 5, cost: 2.5, isService: false, serial: '' },
+      ],
+      discount: 0,
+      totalUsd: 24,
+      payment: 'كاش',
+      warrantyDays: 30,
+      createdAt: Date.now(),
+    };
+    const previewState: StoreState = { ...state, receiptCfg: cfg };
+    buildCustomReceiptHtml(sampleInv, previewState, true).then((html) => {
+      if (active) setPreviewHtml(html);
+    });
+    return () => {
+      active = false;
+    };
+  }, [cfg, state]);
+
+  const handleThermalModeChange = async (mode: ThermalLogoMode) => {
+    const src = cfg.logoDataUrl || TZS_TRANSPARENT_LOGO;
+    let thermalData = '';
+    if (cfg.logoDataUrl || mode !== 'crisp') {
+      thermalData = await processLogoForThermal(src, mode, 1152);
+    }
+    const updated = { ...cfg, thermalLogoMode: mode, thermalLogoDataUrl: thermalData };
+    setCfg(updated);
+    onSaveReceiptCfg(updated);
+  };
+
+  const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const transparentUrl = await processUploadedLogoTransparent(file);
+    const thermalUrl = await processLogoForThermal(transparentUrl, cfg.thermalLogoMode, 1152);
+    const updated = {
+      ...cfg,
+      logoDataUrl: transparentUrl,
+      thermalLogoDataUrl: thermalUrl,
+    };
+    setCfg(updated);
+    onSaveReceiptCfg(updated);
+    e.target.value = '';
+  };
+
+  const handleResetDefaultLogo = () => {
+    const updated = {
+      ...cfg,
+      logoDataUrl: '',
+      thermalLogoDataUrl: '',
+      thermalLogoMode: 'crisp' as ThermalLogoMode,
+      thermalLogoWidthMm: 54,
+      thermalDarkness: 115,
+    };
+    setCfg(updated);
+    onSaveReceiptCfg(updated);
+  };
+
+  const applyStickerPreset = (val: string) => {
+    if (val === 'custom') return;
+    const [w, h] = val.split('x').map((n) => parseFloat(n));
+    if (w && h) setCfg((prev) => ({ ...prev, stickerW: w, stickerH: h }));
+  };
+
+  const stickerPresetValue = `${cfg.stickerW}x${cfg.stickerH}`;
+  const isPreset = ['40x25', '50x25', '50x30', '60x40'].includes(stickerPresetValue);
+
+  return (
+    <section className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+      {/* Configuration Controls */}
+      <div className="lg:col-span-7 space-y-4">
+        <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
+          <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
+            <h3 className="font-extrabold text-base text-[#151942]">
+              تخصيص شكل الفاتورة والهوية (Bixolon 80mm)
+            </h3>
+            <button
+              type="button"
+              onClick={() => onSaveReceiptCfg(cfg)}
+              className="bg-gradient-to-l from-cyan-500 to-purple-700 text-white px-4 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+            >
+              <Save className="w-3.5 h-3.5" />
+              <span>حفظ التعديلات</span>
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+            <div>
+              <label className="font-bold text-slate-600 block mb-1">اسم المحل في الفاتورة:</label>
+              <input
+                type="text"
+                value={cfg.shopName}
+                onChange={(e) => setCfg({ ...cfg, shopName: e.target.value })}
+                className="w-full p-2 border border-slate-200 rounded-lg font-bold"
+              />
+            </div>
+            <div>
+              <label className="font-bold text-slate-600 block mb-1">الوصف / السطر الفرعي:</label>
+              <input
+                type="text"
+                value={cfg.shopSub}
+                onChange={(e) => setCfg({ ...cfg, shopSub: e.target.value })}
+                className="w-full p-2 border border-slate-200 rounded-lg"
+              />
+            </div>
+            <div>
+              <label className="font-bold text-slate-600 block mb-1">أرقام الهاتف والعنوان:</label>
+              <input
+                type="text"
+                value={cfg.shopContact}
+                onChange={(e) => setCfg({ ...cfg, shopContact: e.target.value })}
+                className="w-full p-2 border border-slate-200 rounded-lg"
+              />
+            </div>
+            <div>
+              <label className="font-bold text-slate-600 block mb-1">
+                عبارة التذييل أسفل الفاتورة:
+              </label>
+              <input
+                type="text"
+                value={cfg.footerNote}
+                onChange={(e) => setCfg({ ...cfg, footerNote: e.target.value })}
+                className="w-full p-2 border border-slate-200 rounded-lg"
+              />
+            </div>
+          </div>
+
+          {/* Transparent & Thermal Logo Management */}
+          <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200 space-y-3 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="h-14 px-2.5 rounded-xl bg-gradient-to-l from-[#0B1026] to-[#1B1246] flex items-center justify-center shrink-0">
+                  <img
+                    src={getScreenLogoUrl(cfg)}
+                    alt="شعار مفرغ"
+                    className="h-12 w-auto object-contain"
+                  />
+                </div>
+                <div>
+                  <div className="font-bold text-[#151942]">
+                    شعار TZS المفرغ + نسخة حرارية 3D أصلية صافية
+                  </div>
+                  <div className="text-[11px] text-slate-500">
+                    تم إزالة السواد بين الحروف وضبط المقاس المتوازن (54mm) مع باركود فيكتور فائق القراءة
+                  </div>
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <label className="bg-[#151942] hover:bg-[#232966] text-white px-3 py-1.5 rounded-lg font-bold cursor-pointer flex items-center gap-1">
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>رفع شعار مخصص</span>
+                  <input type="file" accept="image/*" className="hidden" onChange={handleLogoUpload} />
+                </label>
+                <button
+                  type="button"
+                  onClick={handleResetDefaultLogo}
+                  className="bg-white border border-slate-200 hover:bg-slate-100 px-2.5 py-1.5 rounded-lg font-bold text-slate-700 flex items-center gap-1 cursor-pointer"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  <span>شعار TZS الأساسي</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Thermal Resolution, Width & Darkness Controls */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2.5 border-t border-slate-200">
+              <div>
+                <label className="font-bold text-slate-700 block mb-1">
+                  نمط معالجة الشعار للطابعة:
+                </label>
+                <select
+                  value={cfg.thermalLogoMode}
+                  onChange={(e) => handleThermalModeChange(e.target.value as ThermalLogoMode)}
+                  className="w-full p-2 border border-slate-200 rounded-lg bg-white font-bold"
+                >
+                  <option value="crisp">3D نقي أبيض وأسود بدون نقط (موصى به)</option>
+                  <option value="grayscale">رمادي متدرج (Grayscale)</option>
+                  <option value="dither">دقة نقطية (Dithered)</option>
+                </select>
+              </div>
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="font-bold text-slate-700">عرض الشعار:</label>
+                  <span className="font-mono font-extrabold text-purple-700 tabular-nums">
+                    {Math.min(66, cfg.thermalLogoWidthMm || 54)}mm
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={40}
+                  max={66}
+                  step={2}
+                  value={Math.min(66, cfg.thermalLogoWidthMm || 54)}
+                  onChange={(e) =>
+                    setCfg({ ...cfg, thermalLogoWidthMm: parseInt(e.target.value, 10) || 54 })
+                  }
+                  className="w-full accent-purple-600 cursor-pointer"
+                />
+                <div className="flex justify-between text-[10px] text-slate-400">
+                  <span>40mm</span>
+                  <span>كامل العرض الآمن (66mm)</span>
+                </div>
+              </div>
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="font-bold text-slate-700">وضوح وسواد الطباعة:</label>
+                  <span className="font-mono font-extrabold text-cyan-700 tabular-nums">
+                    {cfg.thermalDarkness || 115}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={85}
+                  max={155}
+                  step={5}
+                  value={cfg.thermalDarkness || 115}
+                  onChange={(e) =>
+                    setCfg({ ...cfg, thermalDarkness: parseInt(e.target.value, 10) || 115 })
+                  }
+                  className="w-full accent-cyan-600 cursor-pointer"
+                />
+                <div className="flex justify-between text-[10px] text-slate-400">
+                  <span>فاتح 85%</span>
+                  <span>داكن 155%</span>
+                </div>
+              </div>
+            </div>
+
+            {/* Thermal Thumbnail Verification */}
+            <div className="flex items-center justify-between bg-white border border-slate-200 rounded-lg p-2">
+              <span className="text-[11px] font-bold text-slate-600">
+                معاينة نسخة الطباعة الحرارية (1152px نقي 3D بدون هوامش):
+              </span>
+              <img
+                src={getThermalLogoUrl(cfg)}
+                alt="Thermal preview"
+                style={{ filter: `contrast(${cfg.thermalDarkness || 115}%)` }}
+                className="h-12 w-auto object-contain border border-slate-100"
+              />
+            </div>
+          </div>
+
+          {/* QR Code Settings */}
+          <div className="bg-slate-50 p-3 rounded-xl border border-slate-200 space-y-2 text-xs">
+            <div className="flex items-center justify-between">
+              <span className="font-extrabold text-[#151942]">
+                كود QR مخصص أسفل الفاتورة (إنستغرام / واتساب / رابط):
+              </span>
+              <label className="flex items-center gap-1.5 font-bold text-purple-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={cfg.showCustomQr}
+                  onChange={(e) => setCfg({ ...cfg, showCustomQr: e.target.checked })}
+                  className="accent-purple-600"
+                />
+                <span>تفعيل الـ QR</span>
+              </label>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <input
+                type="text"
+                dir="ltr"
+                value={cfg.qrValue}
+                onChange={(e) => setCfg({ ...cfg, qrValue: e.target.value })}
+                placeholder="https://www.instagram.com/techzonetzs"
+                className="p-2 border border-slate-200 rounded-lg bg-white font-mono text-[11px]"
+              />
+              <input
+                type="text"
+                value={cfg.qrLabel}
+                onChange={(e) => setCfg({ ...cfg, qrLabel: e.target.value })}
+                placeholder="النص تحت الـ QR"
+                className="p-2 border border-slate-200 rounded-lg bg-white"
+              />
+            </div>
+          </div>
+
+          {/* Receipt Elements */}
+          <div className="space-y-2 text-xs">
+            <div className="font-bold text-slate-700">العناصر الظاهرة وشكل الإيصال:</div>
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 bg-slate-50 p-3 rounded-xl border border-slate-200">
+              <label className="flex items-center gap-1.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={cfg.showLogo}
+                  onChange={(e) => setCfg({ ...cfg, showLogo: e.target.checked })}
+                  className="accent-purple-600"
+                />
+                <span>إظهار الشعار (Logo)</span>
+              </label>
+              <label className="flex items-center gap-1.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={cfg.showCust}
+                  onChange={(e) => setCfg({ ...cfg, showCust: e.target.checked })}
+                  className="accent-purple-600"
+                />
+                <span>بيانات الزبون</span>
+              </label>
+              <label className="flex items-center gap-1.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={cfg.showPay}
+                  onChange={(e) => setCfg({ ...cfg, showPay: e.target.checked })}
+                  className="accent-purple-600"
+                />
+                <span>طريقة الدفع</span>
+              </label>
+              <label className="flex items-center gap-1.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={cfg.showSyp}
+                  onChange={(e) => setCfg({ ...cfg, showSyp: e.target.checked })}
+                  className="accent-purple-600"
+                />
+                <span>المعادل بالليرة</span>
+              </label>
+              <label className="flex items-center gap-1.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={cfg.showWarranty}
+                  onChange={(e) => setCfg({ ...cfg, showWarranty: e.target.checked })}
+                  className="accent-purple-600"
+                />
+                <span>مربع الضمان</span>
+              </label>
+              <label className="flex items-center gap-1.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={cfg.showBarcode}
+                  onChange={(e) => setCfg({ ...cfg, showBarcode: e.target.checked })}
+                  className="accent-purple-600"
+                />
+                <span>باركود الفاتورة</span>
+              </label>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3 pt-1">
+              <span className="font-bold text-slate-600">نمط الإطار:</span>
+              <select
+                value={cfg.borderStyle}
+                onChange={(e) =>
+                  setCfg({ ...cfg, borderStyle: e.target.value as ReceiptConfig['borderStyle'] })
+                }
+                className="border border-slate-200 rounded-lg px-2.5 py-1 bg-white font-bold"
+              >
+                <option value="classic">كلاسيكي (خطوط فاصلة)</option>
+                <option value="boxed">مؤطّر بالكامل (جداول محددة)</option>
+                <option value="compact">مضغوط (لتوفير الورق)</option>
+              </select>
+              <span className="font-bold text-slate-600">حجم الخط:</span>
+              <select
+                value={cfg.fontSize}
+                onChange={(e) =>
+                  setCfg({ ...cfg, fontSize: e.target.value as ReceiptConfig['fontSize'] })
+                }
+                className="border border-slate-200 rounded-lg px-2.5 py-1 bg-white font-bold"
+              >
+                <option value="11">صغير (11px)</option>
+                <option value="12">متوسط (12px)</option>
+                <option value="13">كبير واضح (13px)</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        {/* Firebase Live Cloud Sync & Free Hosting */}
+        <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="font-extrabold text-base text-[#151942] flex items-center gap-1.5">
+              <Cloud className="w-4 h-4 text-cyan-600" />
+              <span>المزامنة السحابية الفورية (Firebase Spark مجاني 100%)</span>
+            </h3>
+            <span className="text-xs font-extrabold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-lg">
+              {cloudStatus}
+            </span>
+          </div>
+          <p className="text-xs text-slate-600 leading-relaxed">
+            جميع الفواتير، أجهزة الصيانة، المستودع، الديون، وسجل الموظفين تُحفظ وتُزامن تلقائياً وفورياً عبر جميع الأجهزة المرتبطة بحساب الإدارة (<span className="font-mono font-bold" dir="ltr">{staff.email}</span>) ضمن الباقة المجانية بدون أي رسوم شهرية.
+          </p>
+
+          <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-2 text-xs">
+            <div className="font-extrabold text-[#151942] flex items-center gap-1.5">
+              <Volume2 className="w-3.5 h-3.5 text-purple-600" />
+              <span>تجربة أصوات المحاسبة السريعة (نمط الأمين):</span>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                onClick={() => playAccountingSound('invoice_issued')}
+                className="px-2.5 py-1 bg-white border border-slate-200 hover:border-cyan-500 rounded-lg font-bold cursor-pointer"
+              >
+                رنة إصدار فاتورة
+              </button>
+              <button
+                type="button"
+                onClick={() => playAccountingSound('scan_ok')}
+                className="px-2.5 py-1 bg-white border border-slate-200 hover:border-cyan-500 rounded-lg font-bold cursor-pointer"
+              >
+                قراءة باركود
+              </button>
+              <button
+                type="button"
+                onClick={() => playAccountingSound('repair_intake')}
+                className="px-2.5 py-1 bg-white border border-slate-200 hover:border-cyan-500 rounded-lg font-bold cursor-pointer"
+              >
+                استلام صيانة
+              </button>
+              <button
+                type="button"
+                onClick={() => playAccountingSound('payment_ok')}
+                className="px-2.5 py-1 bg-white border border-slate-200 hover:border-cyan-500 rounded-lg font-bold cursor-pointer"
+              >
+                قبض ذمة / صندوق
+              </button>
+              <button
+                type="button"
+                onClick={() => playAccountingSound('return_void')}
+                className="px-2.5 py-1 bg-white border border-slate-200 hover:border-rose-400 rounded-lg font-bold cursor-pointer"
+              >
+                مرتجع / تنبيه
+              </button>
+            </div>
+          </div>
+
+          <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-1 text-[11px] text-slate-600 leading-relaxed">
+            <div className="font-extrabold text-[#151942]">
+              نشر المتجر مجاناً على رابط دائم خاص بك:
+            </div>
+            <div>
+              1. لرفع الموقع مجاناً مدى الحياة عبر <strong>Firebase Hosting</strong> أو{' '}
+              <strong>Cloudflare Pages</strong> أو <strong>Vercel</strong>: شغّل{' '}
+              <code className="font-mono bg-white px-1.5 py-0.5 border border-slate-200 rounded" dir="ltr">
+                npm run build
+              </code>{' '}
+              وارفع مجلد <code className="font-mono font-bold" dir="ltr">dist</code> (ملف{' '}
+              <code className="font-mono" dir="ltr">firebase.json</code> مهيأ مسبقاً).
+            </div>
+            <div>
+              2. تأكد في Firebase Console → Authentication → Settings → Authorized domains من إضافة دومين الاستضافة النهائي لدخول Google.
+            </div>
+          </div>
+        </div>
+
+        {/* Zebra ZD220 Sticker Settings & Backup */}
+        <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3">
+          <h3 className="font-extrabold text-base text-[#151942]">
+            إعداد مقاس طابعة الستيكرات Zebra ZD220 وإدارة البيانات
+          </h3>
+          <p className="text-xs text-slate-600">
+            المقاس الافتراضي المضبوط حالياً هو <strong>4 سم عرض × 2.5 سم ارتفاع (40×25mm)</strong>:
+          </p>
+          <div className="grid grid-cols-3 gap-2 text-xs">
+            <div>
+              <label className="font-bold text-slate-600 block mb-1">مقاسات جاهزة:</label>
+              <select
+                value={isPreset ? stickerPresetValue : 'custom'}
+                onChange={(e) => applyStickerPreset(e.target.value)}
+                className="w-full p-2 border border-slate-200 rounded-lg font-bold bg-slate-50"
+              >
+                <option value="40x25">4 × 2.5 سم (الحالي)</option>
+                <option value="50x25">5 × 2.5 سم</option>
+                <option value="50x30">5 × 3 سم</option>
+                <option value="60x40">6 × 4 سم</option>
+                <option value="custom">مقاس مخصص...</option>
+              </select>
+            </div>
+            <div>
+              <label className="font-bold text-slate-600 block mb-1">العرض (مم / mm):</label>
+              <input
+                type="number"
+                min={20}
+                max={110}
+                value={cfg.stickerW}
+                onChange={(e) => setCfg({ ...cfg, stickerW: parseFloat(e.target.value) || 40 })}
+                className="w-full p-2 border border-slate-200 rounded-lg font-bold text-center tabular-nums"
+              />
+            </div>
+            <div>
+              <label className="font-bold text-slate-600 block mb-1">الارتفاع (مم / mm):</label>
+              <input
+                type="number"
+                min={15}
+                max={150}
+                value={cfg.stickerH}
+                onChange={(e) => setCfg({ ...cfg, stickerH: parseFloat(e.target.value) || 25 })}
+                className="w-full p-2 border border-slate-200 rounded-lg font-bold text-center tabular-nums"
+              />
+            </div>
+          </div>
+
+          <div className="flex flex-wrap gap-2 pt-3 border-t border-slate-100 text-xs">
+            <button
+              type="button"
+              onClick={() => onSaveReceiptCfg(cfg)}
+              className="bg-[#151942] text-white px-4 py-2 rounded-xl font-bold cursor-pointer"
+            >
+              حفظ مقاس الستيكر
+            </button>
+            <a
+              href="/TZS_TechZoneStore_Standalone.html"
+              download="TZS_TechZoneStore.html"
+              className="bg-gradient-to-l from-cyan-500 to-purple-700 text-white px-4 py-2 rounded-xl font-bold flex items-center gap-1.5"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>تحميل نسخة أوفلاين (ملف HTML يفتح مباشرة بالمتصفح)</span>
+            </a>
+            <button
+              type="button"
+              onClick={onExportBackup}
+              className="bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 rounded-xl font-bold flex items-center gap-1.5 cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>نسخة احتياطية (JSON)</span>
+            </button>
+            <label className="bg-slate-100 hover:bg-slate-200 text-slate-800 px-4 py-2 rounded-xl font-bold cursor-pointer flex items-center gap-1.5">
+              <Upload className="w-3.5 h-3.5" />
+              <span>استعادة نسخة</span>
+              <input
+                type="file"
+                accept=".json"
+                className="hidden"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) onImportBackup(f);
+                  e.target.value = '';
+                }}
+              />
+            </label>
+            <button
+              type="button"
+              onClick={onRequestResetDemo}
+              className="bg-rose-600 hover:bg-rose-700 text-white px-4 py-2 rounded-xl font-bold flex items-center gap-1.5 cursor-pointer"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>تصفير البيانات وبدء العمل الفعلي</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Live Thermal 80mm Receipt Preview */}
+      <div className="lg:col-span-5">
+        <div className="bg-white border border-slate-200 border-t-4 border-t-[#151942] rounded-2xl p-4 sticky top-24 space-y-3">
+          <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+            <span className="font-extrabold text-xs text-[#151942]">
+              معاينة حية للفاتورة الحرارية (عرض 8 سم / 66mm آمن بدون قص)
+            </span>
+            <button
+              type="button"
+              onClick={() => onPrintTestReceipt(cfg)}
+              className="bg-[#151942] hover:bg-[#232966] text-white px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1 cursor-pointer"
+            >
+              <Printer className="w-3.5 h-3.5" />
+              <span>طباعة تجريبية</span>
+            </button>
+          </div>
+
+          <div className="bg-slate-50 border border-slate-200 rounded-lg px-3 py-1.5 text-[11px] text-slate-600 font-semibold">
+            لتقليل الفراغ العلوي على الورق الحراري: اضبط الهوامش (Margins) على <strong>بلا / None</strong> وألغِ الرأس والتذييل في نافذة الطباعة.
+          </div>
+
+          <div className="bg-slate-200/80 p-4 rounded-xl flex justify-center overflow-y-auto max-h-[75vh]">
+            <div
+              className="bg-white text-black shadow-md p-2.5"
+              style={{ width: '302px' }}
+              dangerouslySetInnerHTML={{ __html: previewHtml }}
+            />
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+};

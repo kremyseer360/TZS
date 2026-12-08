@@ -1,0 +1,336 @@
+import type { CurrencyCode, DailyStats, Invoice, Product, RepairOrder, StoreState } from '../types';
+import {
+  escHtml,
+  formatPrimaryMoney,
+  formatSecondaryMoney,
+  formatSyp,
+  formatUsd,
+  generateThermalBarcodeDataUrl,
+  generateQrDataUrl,
+  getWarrantyStatus,
+} from './helpers';
+import { getThermalLogoUrl } from './logoProcessor';
+
+function renderThermalLogoBlock(state: StoreState, forPreview = false): string {
+  const cfg = state.receiptCfg;
+  if (!cfg.showLogo) return '';
+  const logoSrc = getThermalLogoUrl(cfg);
+  const widthMm = Math.min(66, Math.max(40, cfg.thermalLogoWidthMm || 54));
+  const widthCss = forPreview ? `${Math.round((widthMm / 66) * 100)}%` : `${widthMm}mm`;
+  const contrastPct = cfg.thermalDarkness || 115;
+  const isCrisp = cfg.thermalLogoMode !== 'grayscale';
+
+  return `
+    <div style="width:100%; margin:0; padding:0; line-height:0; text-align:center;">
+      <img src="${logoSrc}" class="${isCrisp ? 'thermal-logo-crisp' : ''}" style="width:${widthCss}; max-width:100%; height:auto; display:block; margin:0 auto; padding:0; object-fit:contain; filter:contrast(${contrastPct}%);" alt="TZS Logo" />
+    </div>
+  `;
+}
+
+export async function buildCustomReceiptHtml(
+  inv: Invoice,
+  state: StoreState,
+  forPreview = false
+): Promise<string> {
+  const cfg = state.receiptCfg;
+  const w = getWarrantyStatus(inv);
+  const fSize = parseInt(cfg.fontSize, 10) || 12;
+  const isBoxed = cfg.borderStyle === 'boxed';
+  const isCompact = cfg.borderStyle === 'compact';
+  const pad = isCompact ? '2px 0' : '4px 0';
+
+  const rate = inv.exchangeRateAtSale || state.settings.exchangeRate;
+  const cMode = inv.currencyMode || (cfg.showSyp ? 'both' : 'usd');
+
+  const formatMoney = (usd: number) =>
+    cMode === 'syp' ? formatSyp(usd, rate) : formatUsd(usd);
+
+  const barcodeUrl = cfg.showBarcode
+    ? generateThermalBarcodeDataUrl(inv.id, { width: 2, height: 52, fontSize: 13, margin: 16 })
+    : '';
+
+  let customQrHtml = '';
+  if (cfg.showCustomQr && cfg.qrValue) {
+    const qrDataUrl = await generateQrDataUrl(cfg.qrValue, 72);
+    if (qrDataUrl) {
+      customQrHtml = `
+        <div style="text-align:center; margin-top:5px; padding-top:4px; border-top:1px dashed #000;">
+          <img src="${qrDataUrl}" style="width:66px; height:66px; display:inline-block;" alt="QR" />
+          ${cfg.qrLabel ? `<div style="font-size:${fSize - 2}px; font-weight:700; margin-top:2px;">${escHtml(cfg.qrLabel)}</div>` : ''}
+        </div>
+      `;
+    }
+  }
+
+  return `
+    <div style="font-size:${fSize}px; line-height:1.35; color:#000; background:#fff; margin:0; padding:0; ${isBoxed ? 'border:1.5px solid #000; padding:4px;' : ''}">
+      <div style="text-align:center; border-bottom:1.5px solid #000; padding-bottom:3px; margin-bottom:4px;">
+        ${renderThermalLogoBlock(state, forPreview)}
+        <div style="font-size:${fSize + 3}px; font-weight:900; line-height:1.15; margin-top:1px;">${escHtml(cfg.shopName)}</div>
+        ${cfg.shopSub ? `<div style="font-size:${fSize - 2}px; font-weight:600; line-height:1.2;">${escHtml(cfg.shopSub)}</div>` : ''}
+        ${cfg.shopContact ? `<div style="font-size:${fSize - 1}px; font-weight:800; line-height:1.2;" dir="ltr">${escHtml(cfg.shopContact)}</div>` : ''}
+      </div>
+
+      ${
+        inv.status === 'returned'
+          ? `<div style="background:#000; color:#fff; text-align:center; font-weight:900; padding:2px; margin-bottom:4px; font-size:${fSize}px;">فاتورة مرتجعة / ملغاة</div>`
+          : ''
+      }
+
+      <div style="font-size:${fSize - 1}px; margin-bottom:4px; ${isBoxed ? 'background:#f8fafc; padding:3px; border:1px solid #000;' : ''}">
+        <div style="display:flex; justify-content:space-between;">
+          <span><strong>رقم:</strong> <span dir="ltr">${escHtml(inv.id)}</span></span>
+          <span>${new Date(inv.createdAt).toLocaleDateString('ar-SY')}</span>
+        </div>
+        ${cfg.showCust ? `<div><strong>الزبون:</strong> ${escHtml(inv.custName)} ${inv.custPhone ? `(<span dir="ltr">${escHtml(inv.custPhone)}</span>)` : ''}</div>` : ''}
+        ${cfg.showPay ? `<div><strong>الدفع:</strong> ${escHtml(inv.payment)}</div>` : ''}
+        ${inv.createdByName ? `<div><strong>الموظف:</strong> ${escHtml(inv.createdByName)}</div>` : ''}
+      </div>
+
+      <table style="width:100%; border-collapse:collapse; font-size:${fSize - 1}px; border-top:1px solid #000; border-bottom:1px solid #000;">
+        <thead>
+          <tr style="border-bottom:1px solid #000;">
+            <th style="text-align:right; padding:${pad}; ${isBoxed ? 'border-left:1px solid #000;' : ''}">الصنف</th>
+            <th style="text-align:center; padding:${pad}; ${isBoxed ? 'border-left:1px solid #000;' : ''}">العدد</th>
+            <th style="text-align:left; padding:${pad};">السعر</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${inv.items
+            .map(
+              (i) => `
+            <tr style="${isBoxed ? 'border-bottom:1px solid #94a3b8;' : ''}">
+              <td style="padding:${pad}; ${isBoxed ? 'border-left:1px solid #000;' : ''}">
+                ${escHtml(i.name)}
+                ${i.serial ? `<div style="font-size:${Math.max(8, fSize - 3)}px; font-family:monospace;">SN: ${escHtml(i.serial)}</div>` : ''}
+              </td>
+              <td style="text-align:center; font-variant-numeric:tabular-nums; ${isBoxed ? 'border-left:1px solid #000;' : ''}">${i.qty}</td>
+              <td style="text-align:left; font-weight:800; font-variant-numeric:tabular-nums;">${escHtml(formatMoney(i.price * i.qty))}</td>
+            </tr>
+          `
+            )
+            .join('')}
+        </tbody>
+      </table>
+
+      <div style="margin-top:4px;">
+        ${inv.discount > 0 ? `<div style="font-size:${fSize - 1}px;">الحسم: -${escHtml(formatMoney(inv.discount))}</div>` : ''}
+        <div style="display:flex; justify-content:space-between; align-items:baseline;">
+          <span style="font-weight:800;">الإجمالي:</span>
+          <span style="font-size:${fSize + 3}px; font-weight:900; font-variant-numeric:tabular-nums;">${escHtml(formatMoney(inv.totalUsd))}</span>
+        </div>
+        ${
+          cMode === 'both' && cfg.showSyp
+            ? `<div style="text-align:left; font-size:${fSize - 1}px; font-weight:800;">${escHtml(formatSyp(inv.totalUsd, rate))}</div>`
+            : ''
+        }
+        ${
+          cfg.showWarranty
+            ? `<div style="margin-top:4px; padding:3px; border:1px solid #000; text-align:center; font-weight:800; font-size:${fSize - 1}px;">
+                الضمان: ${escHtml(w.label)}
+              </div>`
+            : ''
+        }
+      </div>
+
+      ${barcodeUrl ? `<div style="text-align:center; margin-top:6px; background:#fff;"><img src="${barcodeUrl}" class="thermal-logo-crisp" style="width:94%; max-width:58mm; height:auto; display:inline-block;" alt="Barcode" /></div>` : ''}
+      ${customQrHtml}
+      ${cfg.footerNote ? `<div style="text-align:center; font-size:${fSize - 2}px; margin-top:4px; font-weight:700;">${escHtml(cfg.footerNote)}</div>` : ''}
+    </div>
+  `;
+}
+
+export function buildRepairTicketHtml(rep: RepairOrder, state: StoreState): string {
+  const cfg = state.receiptCfg;
+  const barcodeUrl = generateThermalBarcodeDataUrl(rep.id, { width: 2, height: 50, fontSize: 12, margin: 16 });
+  const rate = state.settings.exchangeRate || 14500;
+  const fmtMoney = (usd: number) =>
+    state.settings.primaryCurrency === 'SYP'
+      ? `${formatSyp(usd, rate)} ($${usd.toFixed(2)})`
+      : `$${usd.toFixed(2)} (${formatSyp(usd, rate)})`;
+
+  const deposit = rep.depositUsd || 0;
+  const remaining = Math.max(0, rep.price - deposit);
+  const checksList = Array.isArray(rep.checks) && rep.checks.length > 0 ? rep.checks.join(' · ') : 'لم يحدد';
+
+  return `
+    <div style="color:#000; background:#fff; margin:0; padding:0;">
+      <div style="text-align:center; border-bottom:1.5px solid #000; padding-bottom:3px; margin-bottom:4px;">
+        ${renderThermalLogoBlock(state, false)}
+        <div style="font-size:15px; font-weight:900; line-height:1.15; margin-top:1px;">${escHtml(cfg.shopName)} — وصل صيانة</div>
+        ${cfg.shopContact ? `<div style="font-size:11px; font-weight:800; line-height:1.2;" dir="ltr">${escHtml(cfg.shopContact)}</div>` : ''}
+      </div>
+      <div style="font-size:11px; line-height:1.45;">
+        <div><strong>رقم الوصل:</strong> <span dir="ltr">${escHtml(rep.id)}</span></div>
+        <div><strong>التاريخ:</strong> ${new Date(rep.createdAt).toLocaleString('ar-SY')}</div>
+        <div><strong>الزبون:</strong> ${escHtml(rep.custName)} (${escHtml(rep.custPhone || '-')})</div>
+        <div><strong>الجهاز:</strong> ${escHtml(rep.device)}</div>
+        ${rep.imei ? `<div><strong>IMEI:</strong> <span dir="ltr">${escHtml(rep.imei)}</span></div>` : ''}
+        <div><strong>العطل:</strong> ${escHtml(rep.issue)}</div>
+        ${rep.accessories ? `<div><strong>الملحقات:</strong> ${escHtml(rep.accessories)}</div>` : ''}
+        ${rep.conditionNote ? `<div><strong>الحالة الظاهرية:</strong> ${escHtml(rep.conditionNote)}</div>` : ''}
+        <div style="border-top:1px dashed #000; border-bottom:1px dashed #000; padding:3px 0; margin:3px 0;">
+          <strong>فحص الاستلام:</strong> ${escHtml(checksList)}
+        </div>
+        <div><strong>التكلفة المتوقعة:</strong> ${escHtml(fmtMoney(rep.price))}</div>
+        ${deposit > 0 ? `<div><strong>العربون المدفوع:</strong> ${escHtml(fmtMoney(deposit))}</div>` : ''}
+        ${deposit > 0 ? `<div><strong>المتبقي عند التسليم:</strong> ${escHtml(fmtMoney(remaining))}</div>` : ''}
+        ${rep.estimatedDelivery ? `<div><strong>موعد التسليم المتوقع:</strong> ${escHtml(rep.estimatedDelivery)}</div>` : ''}
+      </div>
+      <div style="text-align:center; margin-top:6px; background:#fff;">
+        ${barcodeUrl ? `<img src="${barcodeUrl}" class="thermal-logo-crisp" style="width:94%; max-width:58mm; height:auto; display:inline-block;" alt="Barcode" />` : ''}
+        <div style="font-size:9.5px; margin-top:2px;">المحل غير مسؤول عن البيانات، يرجى أخذ نسخة احتياطية.</div>
+      </div>
+      <div class="cut-line">--- ملصق الورشة (يوضع مع الجهاز) ---</div>
+      <div style="border:1.5px solid #000; padding:4px; font-size:11px;">
+        <div style="display:flex; justify-content:space-between; font-weight:900;">
+          <span>${escHtml(rep.id)}</span>
+          <span>${escHtml(rep.custName)}</span>
+        </div>
+        <div style="font-weight:800; margin-top:2px;">${escHtml(rep.device)}</div>
+        <div>العطل: ${escHtml(rep.issue)}</div>
+        ${rep.accessories ? `<div>ملحقات: ${escHtml(rep.accessories)}</div>` : ''}
+        <div><strong>القفل:</strong> ${rep.passcode ? `PIN: ${escHtml(rep.passcode)}` : ''} ${rep.pattern ? `نقش: ${escHtml(rep.pattern)}` : !rep.passcode ? 'بدون قفل' : ''}</div>
+      </div>
+    </div>
+  `;
+}
+
+export function buildZReportHtml(z: DailyStats, state: StoreState): string {
+  const cfg = state.receiptCfg;
+  const fmt = (usd: number) =>
+    state.settings.primaryCurrency === 'SYP'
+      ? formatSyp(usd, state.settings.exchangeRate)
+      : formatUsd(usd);
+
+  return `
+    <div style="color:#000; background:#fff; margin:0; padding:0;">
+      <div style="text-align:center; border-bottom:1.5px solid #000; padding-bottom:3px; margin-bottom:4px;">
+        ${renderThermalLogoBlock(state, false)}
+        <div style="font-size:14px; font-weight:900; line-height:1.15; margin-top:1px;">${escHtml(cfg.shopName)}</div>
+        <div style="font-size:12px; font-weight:900; background:#000; color:#fff; padding:2px; margin-top:2px;">تقرير الجرد اليومي (Z-REPORT)</div>
+        <div style="font-size:11px; margin-top:2px;">التاريخ: <strong>${escHtml(z.target)}</strong></div>
+      </div>
+      <div style="font-size:11px; line-height:1.65;">
+        <div style="display:flex; justify-content:space-between;"><span>فواتير المبيعات والصيانة الفعالة:</span><strong>${z.dayInvoices.length}</strong></div>
+        ${z.returnedInvoicesCount > 0 ? `<div style="display:flex; justify-content:space-between;"><span>فواتير مرتجعة:</span><strong>${z.returnedInvoicesCount}</strong></div>` : ''}
+        <div style="display:flex; justify-content:space-between;"><span>مبيعات الكاش (نقدي):</span><strong>${escHtml(fmt(z.cashSales))}</strong></div>
+        <div style="display:flex; justify-content:space-between;"><span>مبيعات شام كاش:</span><strong>${escHtml(fmt(z.shamSales))}</strong></div>
+        <div style="display:flex; justify-content:space-between;"><span>سيريتل / MTN كاش:</span><strong>${escHtml(fmt(z.mobileSales))}</strong></div>
+        <div style="display:flex; justify-content:space-between;"><span>مبيعات آجلة (ذمم):</span><strong>${escHtml(fmt(z.debtSales))}</strong></div>
+        ${z.repairsTotal > 0 ? `<div style="display:flex; justify-content:space-between; border-top:1px dashed #000; padding-top:3px;"><span>صيانة مسلّمة بدون فاتورة (${z.dayRepairs.length}):</span><strong>${escHtml(fmt(z.repairsTotal))}</strong></div>` : ''}
+        ${z.debtCollectedToday > 0 ? `<div style="display:flex; justify-content:space-between;"><span>تحصيلات ديون اليوم:</span><strong>+${escHtml(fmt(z.debtCollectedToday))}</strong></div>` : ''}
+        <div style="display:flex; justify-content:space-between;"><span>مصاريف اليوم (${z.dayExpenses.length}):</span><strong>-${escHtml(fmt(z.expTotal))}</strong></div>
+        <div style="display:flex; justify-content:space-between; border-top:1.5px solid #000; margin-top:4px; padding-top:4px; font-size:13px;">
+          <span>صافي النقد بالصندوق:</span><strong>${escHtml(fmt(z.netDrawerCash))}</strong>
+        </div>
+        <div style="text-align:left; font-size:11px; font-weight:800;">${
+          state.settings.primaryCurrency === 'SYP'
+            ? formatUsd(z.netDrawerCash)
+            : escHtml(formatSyp(z.netDrawerCash, state.settings.exchangeRate))
+        }</div>
+      </div>
+      <div style="text-align:center; font-size:9.5px; margin-top:6px; border-top:1px dashed #000; padding-top:4px;">
+        وقت الطباعة: ${new Date().toLocaleTimeString('ar-SY')}
+      </div>
+    </div>
+  `;
+}
+
+export function buildZebraStickersHtml(
+  prod: Product,
+  wMm: number,
+  hMm: number,
+  copies: number,
+  showPrice: boolean,
+  showShop: boolean,
+  exchangeRate: number,
+  primaryCurrency: CurrencyCode = 'SYP'
+): string {
+  const barHeight = Math.max(20, Math.round(hMm * 1.1));
+  const barWidth = wMm <= 42 ? 1.3 : 1.7;
+  const barcodeUrl = generateThermalBarcodeDataUrl(prod.barcode, {
+    width: barWidth,
+    height: barHeight,
+    fontSize: 10,
+    margin: 6,
+  });
+
+  const single = `
+    <div class="sticker-page" style="width:${wMm}mm; height:${hMm}mm; padding:1mm; color:#000; background:#fff;">
+      ${showShop ? `<div style="font-size:7px; font-weight:900; line-height:1;">TZS — TECH ZONE STORE</div>` : ''}
+      <div style="font-size:8.5px; font-weight:800; line-height:1.1; max-width:100%; overflow:hidden; white-space:nowrap; text-overflow:ellipsis;">${escHtml(prod.name)}</div>
+      ${barcodeUrl ? `<img src="${barcodeUrl}" style="max-width:96%; max-height:${Math.round(hMm * 0.52)}mm; margin:1px 0;" alt="Barcode" />` : ''}
+      ${showPrice ? `<div style="font-size:8.5px; font-weight:900; line-height:1;">${escHtml(formatPrimaryMoney(prod.price, primaryCurrency, exchangeRate))} | ${escHtml(formatSecondaryMoney(prod.price, primaryCurrency, exchangeRate))}</div>` : ''}
+    </div>
+  `;
+  return single.repeat(copies);
+}
+
+export function buildZebraDeviceStickerHtml(rep: RepairOrder, wMm: number, hMm: number): string {
+  return `
+    <div class="sticker-page" style="width:${wMm}mm; height:${hMm}mm; padding:1.5mm; border:1px solid #000; text-align:right; align-items:stretch; color:#000; background:#fff;">
+      <div style="display:flex; justify-content:space-between; font-size:8.5px; font-weight:900; border-bottom:1px solid #000;">
+        <span>${escHtml(rep.id)}</span>
+        <span>${escHtml(rep.custName)}</span>
+      </div>
+      <div style="font-size:9px; font-weight:800; margin-top:1px;">${escHtml(rep.device)}</div>
+      <div style="font-size:8px; overflow:hidden; white-space:nowrap; text-overflow:ellipsis;">${escHtml(rep.issue)}</div>
+      <div style="font-size:8px; font-weight:900; margin-top:auto;">
+        ${rep.passcode ? `PIN:${escHtml(rep.passcode)}` : ''} ${rep.pattern ? `نقش:${escHtml(rep.pattern)}` : ''}
+      </div>
+    </div>
+  `;
+}
+
+export async function triggerPrintWithSize(
+  html: string,
+  pageSizeCss: string,
+  containerWidthCss: string
+): Promise<void> {
+  let styleEl = document.getElementById('dynamic-page-style') as HTMLStyleElement | null;
+  if (!styleEl) {
+    styleEl = document.createElement('style');
+    styleEl.id = 'dynamic-page-style';
+    document.head.appendChild(styleEl);
+  }
+  styleEl.textContent = `@media print { @page { size: ${pageSizeCss}; margin: 0; } }`;
+
+  let area = document.getElementById('thermal-print-area');
+  if (!area) {
+    area = document.createElement('div');
+    area.id = 'thermal-print-area';
+    document.body.appendChild(area);
+  }
+
+  area.style.width = containerWidthCss;
+  area.style.boxSizing = 'border-box';
+  if (pageSizeCss.includes('auto')) {
+    area.style.margin = '0 auto';
+    area.style.padding = '0 3.5mm 3mm 1.5mm';
+    area.style.direction = 'rtl';
+    area.style.overflowX = 'hidden';
+    area.style.fontWeight = '800';
+  } else {
+    area.style.margin = '0';
+    area.style.padding = '0';
+  }
+  area.innerHTML = html;
+
+  const imgs = Array.from(area.querySelectorAll('img'));
+  await Promise.all(
+    imgs.map((img) => {
+      if (img.complete && img.naturalWidth > 0) {
+        return img.decode ? img.decode().catch(() => {}) : Promise.resolve();
+      }
+      return new Promise<void>((resolve) => {
+        img.onload = () => resolve();
+        img.onerror = () => resolve();
+      });
+    })
+  );
+
+  requestAnimationFrame(() => {
+    setTimeout(() => window.print(), 60);
+  });
+}
