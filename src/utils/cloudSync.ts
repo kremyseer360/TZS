@@ -1786,3 +1786,47 @@ export async function restoreBackupCloud(
     handleFirestoreError(error, OperationType.WRITE, 'store/restore');
   }
 }
+
+export async function batchAdjustStockCloud(params: {
+  adjustments: { product: Product; nextStock: number }[];
+  admin: StaffUser;
+}): Promise<void> {
+  const { adjustments, admin } = params;
+  const changed = adjustments.filter((a) => a.nextStock !== a.product.stock);
+  if (changed.length === 0) return;
+  try {
+    for (let i = 0; i < changed.length; i += 350) {
+      const chunk = changed.slice(i, i + 350);
+      const batch = writeBatch(db);
+      for (const item of chunk) {
+        const id = sanitizeDocId(item.product.id);
+        batch.update(doc(db, 'products', id), {
+          stock: Math.max(0, Math.round(item.nextStock)),
+          updatedByUid: admin.uid,
+          serverUpdatedAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
+    }
+
+    const totalDelta = changed.reduce((s, c) => s + (c.nextStock - c.product.stock), 0);
+    const netCostDelta = changed.reduce(
+      (s, c) => s + (c.nextStock - c.product.stock) * (c.product.cost || 0),
+      0
+    );
+    const logPayload = buildAuditPayload({
+      actorUid: admin.uid,
+      actorName: admin.displayName,
+      actorRole: admin.role,
+      action: 'BATCH_STOCK_AUDIT',
+      targetId: 'inventory',
+      summary: `اعتماد جرد سريع بالباركود (${changed.length} أصناف معدّلة، صافي فرق القطع: ${
+        totalDelta >= 0 ? '+' : ''
+      }${totalDelta})`,
+      amountUsd: netCostDelta,
+    });
+    await setDoc(doc(db, 'auditLogs', logPayload.id), logPayload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, 'products/batch-audit');
+  }
+}

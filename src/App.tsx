@@ -3,12 +3,15 @@ import { GoogleAuthProvider, onAuthStateChanged, signInWithPopup, signOut } from
 import { collection, doc, limit, onSnapshot, orderBy, query } from 'firebase/firestore';
 import { AuthGate } from './components/AuthGate';
 import { Header } from './components/Header';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import { BarcodeLabelModal } from './components/modals/BarcodeLabelModal';
+import { BatchBarcodePrintModal } from './components/modals/BatchBarcodePrintModal';
 import { ConfirmModal } from './components/modals/ConfirmModal';
 import { CustomItemModal } from './components/modals/CustomItemModal';
 import { DebtPaymentModal } from './components/modals/DebtPaymentModal';
 import { InvoiceModal } from './components/modals/InvoiceModal';
 import { ProductModal } from './components/modals/ProductModal';
+import { QuickStockAuditModal } from './components/modals/QuickStockAuditModal';
 import { RepairBillingModal } from './components/modals/RepairBillingModal';
 import { RepairModal } from './components/modals/RepairModal';
 import { ReturnInvoiceModal } from './components/modals/ReturnInvoiceModal';
@@ -43,6 +46,7 @@ import type {
 } from './types';
 import {
   addExpenseCloud,
+  batchAdjustStockCloud,
   billRepairCloud,
   checkAdminBootstrapOpen,
   checkoutSaleCloud,
@@ -81,12 +85,13 @@ import {
   toLocalDateStr,
 } from './utils/helpers';
 import {
-  buildCustomReceiptHtml,
-  buildRepairTicketHtml,
-  buildZebraDeviceStickerHtml,
-  buildZebraStickersHtml,
-  buildZReportHtml,
-  triggerPrintWithSize,
+  smartPrintBatchStickers,
+  smartPrintDeviceSticker,
+  smartPrintProductStickers,
+  smartPrintReceipt,
+  smartPrintRepairTicket,
+  smartPrintZReport,
+  type SmartPrintResult,
 } from './utils/printEngine';
 import { isSoundMuted, playAccountingSound, setSoundMuted } from './utils/soundEngine';
 import { defaultReceiptCfg, loadStoreState, saveStoreState } from './utils/storage';
@@ -167,6 +172,8 @@ export default function App() {
   const [returnTargetInvoice, setReturnTargetInvoice] = useState<Invoice | null>(null);
   const [debtPaymentTarget, setDebtPaymentTarget] = useState<Debt | null>(null);
   const [labelProduct, setLabelProduct] = useState<Product | null>(null);
+  const [quickAuditOpen, setQuickAuditOpen] = useState(false);
+  const [batchPrintIds, setBatchPrintIds] = useState<string[] | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Product | null>(null);
   const [deleteExpenseTarget, setDeleteExpenseTarget] = useState<Expense | null>(null);
   const [deleteDebtTarget, setDeleteDebtTarget] = useState<Debt | null>(null);
@@ -198,6 +205,17 @@ export default function App() {
       }
       notify(fallbackMsg, 'warn');
       playAccountingSound('scan_error');
+    },
+    [notify]
+  );
+
+  const handlePrintFeedback = useCallback(
+    (res: SmartPrintResult) => {
+      if (res.route === 'bridge') {
+        notify(`تمت الطباعة صامتاً على ${res.printer}`);
+      } else if (res.route === 'browser-fallback') {
+        notify('جسر الطباعة المحلي غير متصل — تم التحويل لطباعة المتصفح', 'warn');
+      }
     },
     [notify]
   );
@@ -588,8 +606,7 @@ export default function App() {
         setShiftModalState({ open: false, mode: 'close' });
         if (printZReport) {
           const z = getDailyStats(state, toLocalDateStr(shift.openedAtMs || Date.now()));
-          const html = buildZReportHtml(z, state);
-          void triggerPrintWithSize(html, '80mm auto', '66mm');
+          void smartPrintZReport(z, state).then(handlePrintFeedback);
         }
         playAccountingSound('lock');
         notify(
@@ -610,7 +627,7 @@ export default function App() {
         reportError(err, 'تعذر إغلاق الوردية.');
       }
     },
-    [staff, state, notify, reportError]
+    [staff, state, notify, reportError, handlePrintFeedback]
   );
 
   // Auto-close shift after midnight (12:00 AM) with full movement calculation & logout
@@ -1017,10 +1034,10 @@ export default function App() {
   const printThermalInvoice = useCallback(
     async (inv: Invoice, customState?: StoreState) => {
       const targetState = customState || state;
-      const html = await buildCustomReceiptHtml(inv, targetState, false);
-      await triggerPrintWithSize(html, '80mm auto', '66mm');
+      const res = await smartPrintReceipt(inv, targetState);
+      handlePrintFeedback(res);
     },
-    [state]
+    [state, handlePrintFeedback]
   );
 
   const handleCheckout = async (params: {
@@ -1357,8 +1374,7 @@ export default function App() {
       });
       playAccountingSound('repair_intake');
       notify(`تم استلام الجهاز ${repId}`);
-      const html = buildRepairTicketHtml(repObj, state);
-      triggerPrintWithSize(html, '80mm auto', '66mm');
+      void smartPrintRepairTicket(repObj, state).then(handlePrintFeedback);
     } catch (err) {
       reportError(err, 'تعذر حفظ بطاقة استلام الصيانة.');
     }
@@ -1560,7 +1576,29 @@ export default function App() {
       warrantyDays: 30,
       createdAt: Date.now(),
     };
-    printThermalInvoice(sampleInv, testState);
+    void printThermalInvoice(sampleInv, testState);
+  };
+
+  const handlePrintTestSticker = (cfg: ReceiptConfig) => {
+    const sampleProd: Product = state.products[0] || {
+      id: 'TZS-TEST',
+      barcode: 'TZS-4025',
+      name: 'شاحن سريع TZS 20W',
+      category: 'إكسسوارات',
+      cost: 6,
+      price: 12,
+      stock: 10,
+    };
+    void smartPrintProductStickers({
+      product: sampleProd,
+      wMm: cfg.stickerW || 40,
+      hMm: cfg.stickerH || 25,
+      copies: 1,
+      showPrice: true,
+      showShop: true,
+      exchangeRate: state.settings.exchangeRate,
+      primaryCurrency: state.settings.primaryCurrency,
+    }).then(handlePrintFeedback);
   };
 
   // Auth / Invite / Quick-Lock Gate
@@ -1703,6 +1741,8 @@ export default function App() {
         }}
       />
 
+      <OfflineIndicator />
+
       {toast && (
         <div className="fixed bottom-5 left-5 z-50">
           <div
@@ -1750,7 +1790,9 @@ export default function App() {
           />
         )}
 
-        {allowedTab === 'dashboard' && staff.role === 'admin' && <DashboardView state={state} />}
+        {allowedTab === 'dashboard' && staff.role === 'admin' && (
+          <DashboardView state={state} onOpenInvoice={(inv) => setActiveInvoice(inv)} />
+        )}
 
         {allowedTab === 'repairs' && (
           <RepairsView
@@ -1767,14 +1809,12 @@ export default function App() {
             }}
             onBillRepair={(rep) => setBillingRepair(rep)}
             onPrintTicket={(rep) => {
-              const html = buildRepairTicketHtml(rep, state);
-              triggerPrintWithSize(html, '80mm auto', '66mm');
+              void smartPrintRepairTicket(rep, state).then(handlePrintFeedback);
             }}
             onPrintSticker={(rep) => {
               const wMm = state.receiptCfg.stickerW || 40;
               const hMm = state.receiptCfg.stickerH || 25;
-              const html = buildZebraDeviceStickerHtml(rep, wMm, hMm);
-              triggerPrintWithSize(html, `${wMm}mm ${hMm}mm`, `${wMm}mm`);
+              void smartPrintDeviceSticker(rep, wMm, hMm).then(handlePrintFeedback);
             }}
             onNotify={(msg) => notify(msg, 'warn')}
           />
@@ -1792,6 +1832,8 @@ export default function App() {
               setProductModalState({ open: true, editing: found, initialBarcode: '' });
             }}
             onOpenBarcodeLabel={(prod) => setLabelProduct(prod)}
+            onOpenQuickAudit={() => setQuickAuditOpen(true)}
+            onOpenBatchPrint={(ids) => setBatchPrintIds(ids)}
             onDeleteProduct={(prod) => {
               if (staff.role === 'admin') setDeleteTarget(prod);
             }}
@@ -1899,8 +1941,7 @@ export default function App() {
             }}
             onPrintZReport={(dateStr) => {
               const z = getDailyStats(state, dateStr);
-              const html = buildZReportHtml(z, state);
-              triggerPrintWithSize(html, '80mm auto', '66mm');
+              void smartPrintZReport(z, state).then(handlePrintFeedback);
             }}
             onOpenShift={handleOpenShift}
             onRequestCloseShift={() => setShiftModalState({ open: true, mode: 'close' })}
@@ -1968,6 +2009,7 @@ export default function App() {
               handleSaveShopSettings(state.settings, cfg, 'تم حفظ إعدادات الفاتورة والطابعة');
             }}
             onPrintTestReceipt={handlePrintTestReceipt}
+            onPrintTestSticker={handlePrintTestSticker}
             onExportBackup={handleExportBackup}
             onImportBackup={handleImportBackup}
             onRequestResetDemo={() => setResetConfirmOpen(true)}
@@ -2098,17 +2140,71 @@ export default function App() {
               staff,
             }).catch(() => {});
           }
-          const html = buildZebraStickersHtml(
+          void smartPrintProductStickers({
             product,
             wMm,
             hMm,
             copies,
             showPrice,
             showShop,
-            state.settings.exchangeRate,
-            state.settings.primaryCurrency
-          );
-          triggerPrintWithSize(html, `${wMm}mm ${hMm}mm`, `${wMm}mm`);
+            exchangeRate: state.settings.exchangeRate,
+            primaryCurrency: state.settings.primaryCurrency,
+          }).then(handlePrintFeedback);
+        }}
+      />
+
+      <QuickStockAuditModal
+        open={quickAuditOpen}
+        products={state.products}
+        userRole={staff.role}
+        primaryCurrency={state.settings.primaryCurrency}
+        exchangeRate={state.settings.exchangeRate}
+        onClose={() => setQuickAuditOpen(false)}
+        onCommitAudit={async (adjustments) => {
+          try {
+            await batchAdjustStockCloud({ adjustments, admin: staff });
+            if (staff.role === 'admin') {
+              const undoAdjustments = adjustments.map((a) => ({
+                product: { ...a.product, stock: a.nextStock },
+                nextStock: a.product.stock,
+              }));
+              pushAdminUndo({
+                label: `جرد مستودع (${adjustments.length} أصناف)`,
+                undo: async () => {
+                  await batchAdjustStockCloud({ adjustments: undoAdjustments, admin: staff });
+                },
+                redo: async () => {
+                  await batchAdjustStockCloud({ adjustments, admin: staff });
+                },
+              });
+            }
+            playAccountingSound('payment_ok');
+            notify(`تم اعتماد الجرد وتحديث ${adjustments.length} أصناف بالمستودع`);
+          } catch (err) {
+            reportError(err, 'تعذر حفظ تعديلات الجرد السريع.');
+          }
+        }}
+      />
+
+      <BatchBarcodePrintModal
+        open={batchPrintIds !== null}
+        products={state.products}
+        initialSelectedIds={batchPrintIds || []}
+        defaultW={state.receiptCfg.stickerW}
+        defaultH={state.receiptCfg.stickerH}
+        primaryCurrency={state.settings.primaryCurrency}
+        exchangeRate={state.settings.exchangeRate}
+        onClose={() => setBatchPrintIds(null)}
+        onPrintBatch={({ items, wMm, hMm, showPrice, showShop }) => {
+          void smartPrintBatchStickers({
+            items,
+            wMm,
+            hMm,
+            showPrice,
+            showShop,
+            exchangeRate: state.settings.exchangeRate,
+            primaryCurrency: state.settings.primaryCurrency,
+          }).then(handlePrintFeedback);
         }}
       />
 

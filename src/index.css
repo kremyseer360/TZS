@@ -95,12 +95,16 @@
   .sticker-page {
     page-break-after: always;
     break-after: page;
+    page-break-inside: avoid;
+    break-inside: avoid;
+    box-sizing: border-box;
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
     overflow: hidden;
     text-align: center;
+    margin: 0;
   }
 
   .sticker-page:last-child {

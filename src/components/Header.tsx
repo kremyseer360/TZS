@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import type { CurrencyCode, ShiftRecord, StaffRole, StaffUser, StoreState, TabId } from '../types';
 import { getScreenLogoUrl } from '../utils/logoProcessor';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface HeaderProps {
   state: StoreState;
@@ -353,6 +354,8 @@ export const Header: React.FC<HeaderProps> = ({
                   <span>فتح وردية</span>
                 </button>
               ))}
+
+            <PWAInstallButton variant="header" />
 
             <button
               type="button"

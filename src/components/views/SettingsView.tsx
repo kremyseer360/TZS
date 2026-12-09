@@ -4,13 +4,16 @@ import {
   CheckCircle2,
   Cloud,
   Download,
+  MonitorDown,
   Printer,
   RefreshCw,
   RotateCcw,
   Save,
+  Sliders,
   Trash2,
   Upload,
   Volume2,
+  Wifi,
 } from 'lucide-react';
 import type { ReceiptConfig, StaffUser, StoreState, ThermalLogoMode } from '../../types';
 import type { CloudSyncReport } from '../../utils/cloudSync';
@@ -22,7 +25,16 @@ import {
   TZS_TRANSPARENT_LOGO,
 } from '../../utils/logoProcessor';
 import { buildCustomReceiptHtml } from '../../utils/printEngine';
+import {
+  checkPrinterBridgeHealth,
+  downloadWindowsPrintBridge,
+  loadPrinterBridgeConfig,
+  savePrinterBridgeConfig,
+  type BridgeHealthResponse,
+  type LocalPrinterBridgeConfig,
+} from '../../utils/printerBridge';
 import { playAccountingSound } from '../../utils/soundEngine';
+import { PWAInstallButton } from '../PWAInstallButton';
 
 interface SettingsViewProps {
   state: StoreState;
@@ -34,6 +46,7 @@ interface SettingsViewProps {
   onVerifyCloudSync: () => Promise<void>;
   onSaveReceiptCfg: (cfg: ReceiptConfig) => void;
   onPrintTestReceipt: (cfg: ReceiptConfig) => void;
+  onPrintTestSticker: (cfg: ReceiptConfig) => void;
   onExportBackup: () => void;
   onImportBackup: (file: File) => void;
   onRequestResetDemo: () => void;
@@ -49,16 +62,44 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onVerifyCloudSync,
   onSaveReceiptCfg,
   onPrintTestReceipt,
+  onPrintTestSticker,
   onExportBackup,
   onImportBackup,
   onRequestResetDemo,
 }) => {
   const [cfg, setCfg] = useState<ReceiptConfig>(state.receiptCfg);
   const [previewHtml, setPreviewHtml] = useState('');
+  const [bridgeCfg, setBridgeCfg] = useState<LocalPrinterBridgeConfig>(() =>
+    loadPrinterBridgeConfig()
+  );
+  const [bridgeStatus, setBridgeStatus] = useState<BridgeHealthResponse | null>(null);
+  const [checkingBridge, setCheckingBridge] = useState(false);
 
   useEffect(() => {
     setCfg(state.receiptCfg);
   }, [state.receiptCfg]);
+
+  const handleCheckBridge = async (urlOverride?: string) => {
+    setCheckingBridge(true);
+    try {
+      const res = await checkPrinterBridgeHealth(urlOverride || bridgeCfg.bridgeUrl);
+      setBridgeStatus(res);
+    } finally {
+      setCheckingBridge(false);
+    }
+  };
+
+  useEffect(() => {
+    void handleCheckBridge();
+  }, []);
+
+  const updateBridgeCfg = (patch: Partial<LocalPrinterBridgeConfig>) => {
+    setBridgeCfg((prev) => {
+      const next = { ...prev, ...patch };
+      savePrinterBridgeConfig(next);
+      return next;
+    });
+  };
 
   useEffect(() => {
     let active = true;
@@ -597,54 +638,264 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         </div>
 
-        {/* Zebra ZD220 Sticker Settings & Backup */}
-        <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3">
-          <h3 className="font-extrabold text-base text-[#151942]">
-            إعداد مقاس طابعة الستيكرات Zebra ZD220 وإدارة البيانات
-          </h3>
-          <p className="text-xs text-slate-600">
-            المقاس الافتراضي المضبوط حالياً هو <strong>4 سم عرض × 2.5 سم ارتفاع (40×25mm)</strong>:
-          </p>
-          <div className="grid grid-cols-3 gap-2 text-xs">
+        {/* Desktop PWA + Silent Dual-Printer Bridge + Zebra ZD220 Calibration */}
+        <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
             <div>
-              <label className="font-bold text-slate-600 block mb-1">مقاسات جاهزة:</label>
-              <select
-                value={isPreset ? stickerPresetValue : 'custom'}
-                onChange={(e) => applyStickerPreset(e.target.value)}
-                className="w-full p-2 border border-slate-200 rounded-lg font-bold bg-slate-50"
-              >
-                <option value="40x25">4 × 2.5 سم (الحالي)</option>
-                <option value="50x25">5 × 2.5 سم</option>
-                <option value="50x30">5 × 3 سم</option>
-                <option value="60x40">6 × 4 سم</option>
-                <option value="custom">مقاس مخصص...</option>
-              </select>
+              <h3 className="font-extrabold text-base text-[#151942] flex items-center gap-1.5">
+                <MonitorDown className="w-4 h-4 text-purple-600" />
+                <span>تطبيق سطح المكتب وفصل الطابعتين (Bixolon + Zebra ZD220)</span>
+              </h3>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                إعدادات محلية خاصة بهذا الكمبيوتر لتوجيه الفواتير لطابعة Bixolon والستيكرات لطابعة Zebra صامتاً بدون نافذة المتصفح.
+              </p>
             </div>
-            <div>
-              <label className="font-bold text-slate-600 block mb-1">العرض (مم / mm):</label>
-              <input
-                type="number"
-                min={20}
-                max={110}
-                value={cfg.stickerW}
-                onChange={(e) => setCfg({ ...cfg, stickerW: parseFloat(e.target.value) || 40 })}
-                className="w-full p-2 border border-slate-200 rounded-lg font-bold text-center tabular-nums"
-              />
+            <PWAInstallButton variant="card" />
+          </div>
+
+          {/* Windows Silent Print Bridge Status & Download */}
+          <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-3 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Wifi
+                  className={`w-4 h-4 ${
+                    bridgeStatus?.ok ? 'text-emerald-600' : 'text-amber-600'
+                  }`}
+                />
+                <div>
+                  <div className="font-extrabold text-[#151942]">
+                    حالة جسر الطباعة المحلي لويندوز:{' '}
+                    <span
+                      className={
+                        bridgeStatus?.ok ? 'text-emerald-700' : 'text-amber-700'
+                      }
+                    >
+                      {bridgeStatus?.ok
+                        ? `متصل وجاهز (${bridgeStatus.printers.length} طابعة مكتشفة)`
+                        : 'غير مشغّل على هذا الجهاز (سيُستخدم المتصفح احتياطياً)'}
+                    </span>
+                  </div>
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => void handleCheckBridge()}
+                  disabled={checkingBridge}
+                  className="bg-white border border-slate-200 hover:bg-slate-100 px-3 py-1.5 rounded-lg font-bold text-slate-700 flex items-center gap-1 cursor-pointer"
+                >
+                  <RefreshCw className={`w-3 h-3 ${checkingBridge ? 'animate-spin' : ''}`} />
+                  <span>فحص الطابعات</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={downloadWindowsPrintBridge}
+                  className="bg-[#151942] hover:bg-[#232966] text-white px-3 py-1.5 rounded-lg font-bold flex items-center gap-1 cursor-pointer"
+                >
+                  <Download className="w-3 h-3" />
+                  <span>تحميل مشغّل ويندوز (.cmd)</span>
+                </button>
+              </div>
             </div>
-            <div>
-              <label className="font-bold text-slate-600 block mb-1">الارتفاع (مم / mm):</label>
+
+            <div className="text-[11px] text-slate-600 leading-relaxed bg-white border border-slate-200 rounded-lg p-2.5">
+              <strong>طريقة التشغيل على كمبيوتر المحل (مرة واحدة فقط):</strong>{' '}
+              حمّل ملف <code className="font-mono bg-slate-100 px-1 rounded" dir="ltr">TZS-PrintBridge.cmd</code> وشغّله بنقرتين على ويندوز (لا يحتاج تثبيت أي برامج). يمكنك وضع اختصار له داخل مجلد بدء التشغيل (<code className="font-mono bg-slate-100 px-1 rounded" dir="ltr">shell:startup</code>) ليعمل تلقائياً عند تشغيل الكمبيوتر.
+            </div>
+
+            <label className="flex items-center gap-2 font-extrabold text-[#151942] cursor-pointer pt-1">
               <input
-                type="number"
-                min={15}
-                max={150}
-                value={cfg.stickerH}
-                onChange={(e) => setCfg({ ...cfg, stickerH: parseFloat(e.target.value) || 25 })}
-                className="w-full p-2 border border-slate-200 rounded-lg font-bold text-center tabular-nums"
+                type="checkbox"
+                checked={bridgeCfg.enabled}
+                onChange={(e) => updateBridgeCfg({ enabled: e.target.checked })}
+                className="accent-purple-600"
               />
+              <span>تفعيل التوجيه التلقائي الصامت للطابعتين عبر الجسر المحلي</span>
+            </label>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="font-bold text-slate-700 block mb-1">
+                  طابعة الفواتير والورشة (80mm — Bixolon E300):
+                </label>
+                {bridgeStatus?.printers && bridgeStatus.printers.length > 0 ? (
+                  <select
+                    value={bridgeCfg.receiptPrinterName}
+                    onChange={(e) => updateBridgeCfg({ receiptPrinterName: e.target.value })}
+                    className="w-full p-2 border border-slate-200 rounded-lg bg-white font-bold"
+                    dir="ltr"
+                  >
+                    <option value="">-- اختر طابعة الفواتير --</option>
+                    {bridgeStatus.printers.map((p) => (
+                      <option key={p} value={p}>
+                        {p}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <input
+                    type="text"
+                    dir="ltr"
+                    value={bridgeCfg.receiptPrinterName}
+                    onChange={(e) => updateBridgeCfg({ receiptPrinterName: e.target.value })}
+                    placeholder="BIXOLON SRP-E300"
+                    className="w-full p-2 border border-slate-200 rounded-lg bg-white font-mono text-[11px]"
+                  />
+                )}
+              </div>
+
+              <div>
+                <label className="font-bold text-slate-700 block mb-1">
+                  طابعة الستيكرات (40×25mm — Zebra ZD220):
+                </label>
+                {bridgeStatus?.printers && bridgeStatus.printers.length > 0 ? (
+                  <select
+                    value={bridgeCfg.stickerPrinterName}
+                    onChange={(e) => updateBridgeCfg({ stickerPrinterName: e.target.value })}
+                    className="w-full p-2 border border-slate-200 rounded-lg bg-white font-bold"
+                    dir="ltr"
+                  >
+                    <option value="">-- اختر طابعة الستيكرات --</option>
+                    {bridgeStatus.printers.map((p) => (
+                      <option key={p} value={p}>
+                        {p}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <input
+                    type="text"
+                    dir="ltr"
+                    value={bridgeCfg.stickerPrinterName}
+                    onChange={(e) => updateBridgeCfg({ stickerPrinterName: e.target.value })}
+                    placeholder="ZDesigner ZD220-203dpi ZPL"
+                    className="w-full p-2 border border-slate-200 rounded-lg bg-white font-mono text-[11px]"
+                  />
+                )}
+              </div>
             </div>
           </div>
 
-          <div className="flex flex-wrap gap-2 pt-3 border-t border-slate-100 text-xs">
+          {/* Zebra ZD220 Physical Calibration & Size */}
+          <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-3 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="font-extrabold text-[#151942] flex items-center gap-1.5">
+                <Sliders className="w-3.5 h-3.5 text-cyan-600" />
+                <span>ضبط مقاس ومعايرة Zebra ZD220 (حل الطباعة بين ستيكرين)</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => onPrintTestSticker(cfg)}
+                className="bg-purple-700 hover:bg-purple-800 text-white px-3 py-1.5 rounded-lg font-bold flex items-center gap-1 cursor-pointer"
+              >
+                <Printer className="w-3 h-3" />
+                <span>ستيكر تجربة (40×25mm)</span>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+              <div>
+                <label className="font-bold text-slate-600 block mb-1">مقاسات جاهزة:</label>
+                <select
+                  value={isPreset ? stickerPresetValue : 'custom'}
+                  onChange={(e) => applyStickerPreset(e.target.value)}
+                  className="w-full p-2 border border-slate-200 rounded-lg font-bold bg-white"
+                >
+                  <option value="40x25">40 × 25 مم (صف واحد Gap)</option>
+                  <option value="50x25">50 × 25 مم</option>
+                  <option value="50x30">50 × 30 مم</option>
+                  <option value="60x40">60 × 40 مم</option>
+                  <option value="custom">مقاس مخصص...</option>
+                </select>
+              </div>
+              <div>
+                <label className="font-bold text-slate-600 block mb-1">العرض (مم):</label>
+                <input
+                  type="number"
+                  min={20}
+                  max={110}
+                  value={cfg.stickerW}
+                  onChange={(e) => setCfg({ ...cfg, stickerW: parseFloat(e.target.value) || 40 })}
+                  className="w-full p-2 border border-slate-200 rounded-lg font-bold text-center tabular-nums bg-white"
+                />
+              </div>
+              <div>
+                <label className="font-bold text-slate-600 block mb-1">الارتفاع (مم):</label>
+                <input
+                  type="number"
+                  min={15}
+                  max={150}
+                  value={cfg.stickerH}
+                  onChange={(e) => setCfg({ ...cfg, stickerH: parseFloat(e.target.value) || 25 })}
+                  className="w-full p-2 border border-slate-200 rounded-lg font-bold text-center tabular-nums bg-white"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 border-t border-slate-200">
+              <div>
+                <label className="font-bold text-slate-600 block mb-1">حساس الرول:</label>
+                <select
+                  value={bridgeCfg.zebraSensor}
+                  onChange={(e) =>
+                    updateBridgeCfg({
+                      zebraSensor: e.target.value as LocalPrinterBridgeConfig['zebraSensor'],
+                    })
+                  }
+                  className="w-full p-2 border border-slate-200 rounded-lg font-bold bg-white"
+                >
+                  <option value="gap">فجوة Gap (المعتمد)</option>
+                  <option value="continuous">ورق مستمر</option>
+                  <option value="mark">علامة سوداء Mark</option>
+                </select>
+              </div>
+              <div>
+                <label className="font-bold text-slate-600 block mb-1">إزاحة أفقية (مم):</label>
+                <input
+                  type="number"
+                  step={0.5}
+                  min={-6}
+                  max={6}
+                  value={bridgeCfg.zebraOffsetXmm}
+                  onChange={(e) =>
+                    updateBridgeCfg({ zebraOffsetXmm: parseFloat(e.target.value) || 0 })
+                  }
+                  className="w-full p-2 border border-slate-200 rounded-lg font-bold text-center tabular-nums bg-white"
+                />
+              </div>
+              <div>
+                <label className="font-bold text-slate-600 block mb-1">إزاحة عمودية (مم):</label>
+                <input
+                  type="number"
+                  step={0.5}
+                  min={-6}
+                  max={6}
+                  value={bridgeCfg.zebraOffsetYmm}
+                  onChange={(e) =>
+                    updateBridgeCfg({ zebraOffsetYmm: parseFloat(e.target.value) || 0 })
+                  }
+                  className="w-full p-2 border border-slate-200 rounded-lg font-bold text-center tabular-nums bg-white"
+                />
+              </div>
+              <div>
+                <label className="font-bold text-slate-600 block mb-1">سواد ZPL (8-30):</label>
+                <input
+                  type="number"
+                  min={8}
+                  max={30}
+                  value={bridgeCfg.zebraDarkness}
+                  onChange={(e) =>
+                    updateBridgeCfg({
+                      zebraDarkness: Math.min(30, Math.max(8, parseInt(e.target.value, 10) || 20)),
+                    })
+                  }
+                  className="w-full p-2 border border-slate-200 rounded-lg font-bold text-center tabular-nums bg-white"
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap gap-2 pt-2 border-t border-slate-100 text-xs">
             <button
               type="button"
               onClick={() => onSaveReceiptCfg(cfg)}
