@@ -1,6 +1,19 @@
 import React, { useEffect, useState } from 'react';
-import { Cloud, Download, Printer, RotateCcw, Save, Trash2, Upload, Volume2 } from 'lucide-react';
+import {
+  Activity,
+  CheckCircle2,
+  Cloud,
+  Download,
+  Printer,
+  RefreshCw,
+  RotateCcw,
+  Save,
+  Trash2,
+  Upload,
+  Volume2,
+} from 'lucide-react';
 import type { ReceiptConfig, StaffUser, StoreState, ThermalLogoMode } from '../../types';
+import type { CloudSyncReport } from '../../utils/cloudSync';
 import {
   getScreenLogoUrl,
   getThermalLogoUrl,
@@ -15,6 +28,10 @@ interface SettingsViewProps {
   state: StoreState;
   staff: StaffUser;
   cloudStatus: string;
+  lastSyncAt: number | null;
+  syncReport: CloudSyncReport | null;
+  checkingSync: boolean;
+  onVerifyCloudSync: () => Promise<void>;
   onSaveReceiptCfg: (cfg: ReceiptConfig) => void;
   onPrintTestReceipt: (cfg: ReceiptConfig) => void;
   onExportBackup: () => void;
@@ -26,6 +43,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   state,
   staff,
   cloudStatus,
+  lastSyncAt,
+  syncReport,
+  checkingSync,
+  onVerifyCloudSync,
   onSaveReceiptCfg,
   onPrintTestReceipt,
   onExportBackup,
@@ -68,7 +89,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     const src = cfg.logoDataUrl || TZS_TRANSPARENT_LOGO;
     let thermalData = '';
     if (cfg.logoDataUrl || mode !== 'crisp') {
-      thermalData = await processLogoForThermal(src, mode, 1152);
+      thermalData = await processLogoForThermal(src, mode, 576);
     }
     const updated = { ...cfg, thermalLogoMode: mode, thermalLogoDataUrl: thermalData };
     setCfg(updated);
@@ -79,7 +100,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     const file = e.target.files?.[0];
     if (!file) return;
     const transparentUrl = await processUploadedLogoTransparent(file);
-    const thermalUrl = await processLogoForThermal(transparentUrl, cfg.thermalLogoMode, 1152);
+    const thermalUrl = await processLogoForThermal(transparentUrl, cfg.thermalLogoMode, 576);
     const updated = {
       ...cfg,
       logoDataUrl: transparentUrl,
@@ -276,7 +297,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             {/* Thermal Thumbnail Verification */}
             <div className="flex items-center justify-between bg-white border border-slate-200 rounded-lg p-2">
               <span className="text-[11px] font-bold text-slate-600">
-                معاينة نسخة الطباعة الحرارية (1152px نقي 3D بدون هوامش):
+                معاينة نسخة الطباعة الحرارية (576px نقي 3D بدون هوامش):
               </span>
               <img
                 src={getThermalLogoUrl(cfg)}
@@ -411,20 +432,110 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         </div>
 
-        {/* Firebase Live Cloud Sync & Free Hosting */}
+        {/* Firebase Live Cloud Sync & Free GitHub Pages Hosting */}
         <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="font-extrabold text-base text-[#151942] flex items-center gap-1.5">
               <Cloud className="w-4 h-4 text-cyan-600" />
-              <span>المزامنة السحابية الفورية (Firebase Spark مجاني 100%)</span>
+              <span>تأكيد المزامنة السحابية الحية (Firebase Spark مجاني 100%)</span>
             </h3>
-            <span className="text-xs font-extrabold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-lg">
-              {cloudStatus}
+            <span className="text-xs font-extrabold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-lg flex items-center gap-1.5">
+              <span className="w-2 h-2 rounded-full bg-emerald-500" />
+              <span>{cloudStatus}</span>
             </span>
           </div>
+
           <p className="text-xs text-slate-600 leading-relaxed">
-            جميع الفواتير، أجهزة الصيانة، المستودع، الديون، وسجل الموظفين تُحفظ وتُزامن تلقائياً وفورياً عبر جميع الأجهزة المرتبطة بحساب الإدارة (<span className="font-mono font-bold" dir="ltr">{staff.email}</span>) ضمن الباقة المجانية بدون أي رسوم شهرية.
+            جميع الفواتير، أجهزة الصيانة، المستودع، الديون، وسجل الموظفين تُحفظ وتُزامن تلقائياً عبر جميع الأجهزة المتصلة بحساب الإدارة (
+            <span className="font-mono font-bold" dir="ltr">
+              {staff.username ? `@${staff.username}` : staff.email}
+            </span>
+            ){lastSyncAt ? ` · آخر مزامنة: ${new Date(lastSyncAt).toLocaleTimeString('ar-SY')}` : ''}.
           </p>
+
+          <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-3 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="font-extrabold text-[#151942] flex items-center gap-1.5">
+                <Activity className="w-4 h-4 text-emerald-600" />
+                <span>فحص الاتصال المباشر بقاعدة البيانات على السحابة</span>
+              </div>
+              <button
+                type="button"
+                disabled={checkingSync}
+                onClick={onVerifyCloudSync}
+                className="bg-[#151942] hover:bg-[#232966] disabled:opacity-60 text-white px-3.5 py-1.5 rounded-lg font-bold flex items-center gap-1.5 cursor-pointer"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${checkingSync ? 'animate-spin' : ''}`} />
+                <span>{checkingSync ? 'جاري الفحص...' : 'فحص المزامنة الحية الآن'}</span>
+              </button>
+            </div>
+
+            {syncReport && (
+              <div
+                className={`p-3 rounded-xl border space-y-2 ${
+                  syncReport.ok
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-950'
+                    : 'bg-rose-50 border-rose-200 text-rose-900'
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2 font-extrabold">
+                  <span className="flex items-center gap-1.5">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <span>
+                      {syncReport.ok
+                        ? 'مؤكد 100%: البيانات محفوظة ومتزامنة مباشرة مع السيرفر السحابي'
+                        : `تعذّر الوصول للسيرفر السحابي: ${syncReport.error || 'تحقق من الإنترنت'}`}
+                    </span>
+                  </span>
+                  {syncReport.ok && (
+                    <span className="font-mono text-[11px] bg-white px-2 py-0.5 rounded border border-emerald-200 tabular-nums" dir="ltr">
+                      {syncReport.latencyMs} ms · {syncReport.fromCache ? 'cache' : 'live-server'}
+                    </span>
+                  )}
+                </div>
+
+                {syncReport.ok && (
+                  <>
+                    <div className="text-[11px] text-slate-700 font-mono" dir="ltr">
+                      Project: {syncReport.projectId} | DB: {syncReport.databaseId}
+                    </div>
+                    <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 pt-1 text-center">
+                      <div className="bg-white rounded-lg p-1.5 border border-emerald-200/70">
+                        <div className="text-[10px] text-slate-500">الأصناف</div>
+                        <div className="font-black text-[#151942] tabular-nums">{syncReport.counts.products}</div>
+                      </div>
+                      <div className="bg-white rounded-lg p-1.5 border border-emerald-200/70">
+                        <div className="text-[10px] text-slate-500">الفواتير</div>
+                        <div className="font-black text-[#151942] tabular-nums">{syncReport.counts.invoices}</div>
+                      </div>
+                      <div className="bg-white rounded-lg p-1.5 border border-emerald-200/70">
+                        <div className="text-[10px] text-slate-500">الصيانة</div>
+                        <div className="font-black text-[#151942] tabular-nums">{syncReport.counts.repairs}</div>
+                      </div>
+                      <div className="bg-white rounded-lg p-1.5 border border-emerald-200/70">
+                        <div className="text-[10px] text-slate-500">المصاريف</div>
+                        <div className="font-black text-[#151942] tabular-nums">{syncReport.counts.expenses}</div>
+                      </div>
+                      <div className="bg-white rounded-lg p-1.5 border border-emerald-200/70">
+                        <div className="text-[10px] text-slate-500">الديون</div>
+                        <div className="font-black text-[#151942] tabular-nums">{syncReport.counts.debts}</div>
+                      </div>
+                      <div className="bg-white rounded-lg p-1.5 border border-emerald-200/70">
+                        <div className="text-[10px] text-slate-500">الموظفون</div>
+                        <div className="font-black text-[#151942] tabular-nums">{syncReport.counts.staff}</div>
+                      </div>
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
+
+            <div className="bg-cyan-50/70 border border-cyan-200/80 rounded-xl p-2.5 text-[11px] text-slate-700 leading-relaxed">
+              <strong className="text-[#151942]">سعة الخطة المجانية (Firebase Spark):</strong>{' '}
+              تتسع لـ <strong>1 غيغابايت</strong> تخزين (نحو <strong>500,000+</strong> صنف وفاتورة)، وحصة يومية مجانية تصل إلى{' '}
+              <strong>50,000 قراءة</strong> و<strong>40,000 كتابة</strong> تتجدد يومياً — مع تفعيل الكاش المحلي وضغط الشعارات لتقليل الاستهلاك لأدنى حد.
+            </div>
+          </div>
 
           <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-2 text-xs">
             <div className="font-extrabold text-[#151942] flex items-center gap-1.5">
@@ -472,19 +583,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
           <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-1 text-[11px] text-slate-600 leading-relaxed">
             <div className="font-extrabold text-[#151942]">
-              نشر المتجر مجاناً على رابط دائم خاص بك:
+              نشر المتجر مجاناً على GitHub Pages للوصول إليه من أي مكان:
             </div>
             <div>
-              1. لرفع الموقع مجاناً مدى الحياة عبر <strong>Firebase Hosting</strong> أو{' '}
-              <strong>Cloudflare Pages</strong> أو <strong>Vercel</strong>: شغّل{' '}
-              <code className="font-mono bg-white px-1.5 py-0.5 border border-slate-200 rounded" dir="ltr">
-                npm run build
-              </code>{' '}
-              وارفع مجلد <code className="font-mono font-bold" dir="ltr">dist</code> (ملف{' '}
-              <code className="font-mono" dir="ltr">firebase.json</code> مهيأ مسبقاً).
+              1. ارفع المشروع إلى مستودع GitHub على فرع <code className="font-mono bg-white px-1 border border-slate-200 rounded" dir="ltr">main</code> — ملف النشر التلقائي <code className="font-mono bg-white px-1 border border-slate-200 rounded" dir="ltr">.github/workflows/deploy.yml</code> جاهز ومرفق.
             </div>
             <div>
-              2. تأكد في Firebase Console → Authentication → Settings → Authorized domains من إضافة دومين الاستضافة النهائي لدخول Google.
+              2. في إعدادات GitHub: ادخل إلى <strong>Settings → Pages → Source: GitHub Actions</strong> وسيصدر رابط موقعك الدائم مجاناً.
+            </div>
+            <div>
+              3. في Firebase Console: فعّل <strong>Authentication → Sign-in method → Email/Password</strong> وأضف رابط <code className="font-mono bg-white px-1 border border-slate-200 rounded" dir="ltr">username.github.io</code> داخل <strong>Authorized domains</strong>.
             </div>
           </div>
         </div>
@@ -544,14 +652,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             >
               حفظ مقاس الستيكر
             </button>
-            <a
-              href="/TZS_TechZoneStore_Standalone.html"
-              download="TZS_TechZoneStore.html"
-              className="bg-gradient-to-l from-cyan-500 to-purple-700 text-white px-4 py-2 rounded-xl font-bold flex items-center gap-1.5"
-            >
-              <Download className="w-3.5 h-3.5" />
-              <span>تحميل نسخة أوفلاين (ملف HTML يفتح مباشرة بالمتصفح)</span>
-            </a>
             <button
               type="button"
               onClick={onExportBackup}

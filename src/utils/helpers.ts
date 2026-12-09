@@ -62,6 +62,18 @@ export function escHtml(str: unknown): string {
     .replace(/'/g, '&#39;');
 }
 
+export function sanitizeSafeImageSrc(src: unknown, fallback = ''): string {
+  const raw = String(src ?? '').trim();
+  if (!raw) return fallback;
+  if (/^(\.\/|\/)?assets\/[a-zA-Z0-9._\-\/]+$/.test(raw)) {
+    return raw;
+  }
+  if (/^data:image\/(png|jpeg|jpg|webp|svg\+xml);(base64|charset=utf-8),/i.test(raw)) {
+    return raw;
+  }
+  return fallback;
+}
+
 export function formatUsd(usd: number): string {
   return '$' + Number(usd || 0).toFixed(2);
 }

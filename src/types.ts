@@ -23,6 +23,7 @@ export type ThermalLogoMode = 'grayscale' | 'crisp' | 'dither';
 
 export interface StaffUser {
   uid: string;
+  username?: string;
   email: string;
   displayName: string;
   role: StaffRole;
@@ -195,9 +196,6 @@ export interface ReceiptConfig {
   fontSize: '11' | '12' | '13';
   stickerW: number;
   stickerH: number;
-  supaUrl: string;
-  supaKey: string;
-  autoSync: boolean;
 }
 
 export interface StoreState {

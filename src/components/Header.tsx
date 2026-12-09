@@ -1,16 +1,19 @@
-import React, { useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Cloud,
-  Download,
   Eye,
   EyeOff,
   Lock,
+  LogOut,
   Printer,
+  Redo2,
   ScanBarcode,
+  Undo2,
+  Unlock,
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import type { CurrencyCode, StaffRole, StaffUser, StoreState, TabId } from '../types';
+import type { CurrencyCode, ShiftRecord, StaffRole, StaffUser, StoreState, TabId } from '../types';
 import { getScreenLogoUrl } from '../utils/logoProcessor';
 
 interface HeaderProps {
@@ -27,7 +30,18 @@ interface HeaderProps {
   soundMuted: boolean;
   onToggleSound: () => void;
   onQuickLock: () => void;
+  activeShift: ShiftRecord | null;
+  onOpenShiftClick: () => void;
+  onCloseShiftClick: () => void;
+  canUndo: boolean;
+  canRedo: boolean;
+  undoLabel: string;
+  redoLabel: string;
+  onUndo: () => void;
+  onRedo: () => void;
   cloudStatus: string;
+  lastSyncAt: number | null;
+  onOpenCloudDiagnostics: () => void;
   unknownBarcode: string;
   onDismissUnknownBarcode: () => void;
   onRegisterUnknownBarcode: () => void;
@@ -64,13 +78,41 @@ export const Header: React.FC<HeaderProps> = ({
   soundMuted,
   onToggleSound,
   onQuickLock,
+  activeShift,
+  onOpenShiftClick,
+  onCloseShiftClick,
+  canUndo,
+  canRedo,
+  undoLabel,
+  redoLabel,
+  onUndo,
+  onRedo,
   cloudStatus,
+  lastSyncAt,
+  onOpenCloudDiagnostics,
   unknownBarcode,
   onDismissUnknownBarcode,
   onRegisterUnknownBarcode,
 }) => {
   const localInputRef = useRef<HTMLInputElement | null>(null);
   const inputRef = barcodeInputRef || localInputRef;
+  const [rateDraft, setRateDraft] = useState(String(state.settings.exchangeRate));
+
+  useEffect(() => {
+    setRateDraft(String(state.settings.exchangeRate));
+  }, [state.settings.exchangeRate]);
+
+  const commitRateDraft = () => {
+    const parsed = parseFloat(rateDraft);
+    if (Number.isFinite(parsed) && parsed >= 1) {
+      if (parsed !== state.settings.exchangeRate) {
+        onExchangeRateChange(parsed);
+      }
+    } else {
+      setRateDraft(String(state.settings.exchangeRate));
+    }
+  };
+
   const logoUrl = getScreenLogoUrl(state.receiptCfg);
   const isAdmin = staff.role === 'admin';
   const activeRepairsCount = state.repairs.filter(
@@ -99,6 +141,7 @@ export const Header: React.FC<HeaderProps> = ({
               </h1>
               <p className="text-[11px] text-cyan-200/85 font-semibold truncate max-w-[260px] sm:max-w-xs">
                 {staff.displayName} · {ROLE_SHORT_LABEL[staff.role]}
+                {staff.username ? ` · @${staff.username}` : ''}
               </p>
             </div>
           </div>
@@ -171,10 +214,15 @@ export const Header: React.FC<HeaderProps> = ({
                 <input
                   type="number"
                   min={1}
-                  value={state.settings.exchangeRate}
-                  onChange={(e) => {
-                    const v = parseFloat(e.target.value);
-                    if (v > 0) onExchangeRateChange(v);
+                  value={rateDraft}
+                  onChange={(e) => setRateDraft(e.target.value)}
+                  onBlur={commitRateDraft}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      commitRateDraft();
+                      e.currentTarget.blur();
+                    }
                   }}
                   className="w-20 bg-white text-[#0B1026] rounded-md px-1.5 py-0.5 text-center font-extrabold tabular-nums outline-none"
                 />
@@ -202,13 +250,25 @@ export const Header: React.FC<HeaderProps> = ({
               </label>
             )}
 
-            <div
-              title="المزامنة السحابية المباشرة عبر Firebase"
-              className="px-2.5 py-1.5 rounded-xl border border-cyan-400/30 bg-cyan-400/15 text-xs font-bold text-cyan-200 flex items-center gap-1.5 whitespace-nowrap shrink-0"
+            <button
+              type="button"
+              onClick={onOpenCloudDiagnostics}
+              title="المزامنة السحابية الحية — اضغط لعرض فحص السحابة"
+              className="px-2.5 py-1.5 rounded-xl border border-emerald-400/35 bg-emerald-400/15 hover:bg-emerald-400/25 text-xs font-bold text-emerald-200 flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition"
             >
+              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0" />
               <Cloud className="w-3.5 h-3.5" />
               <span>{cloudStatus}</span>
-            </div>
+              {lastSyncAt && (
+                <span className="font-mono text-[10px] text-emerald-100/90 tabular-nums" dir="ltr">
+                  {new Date(lastSyncAt).toLocaleTimeString('en-GB', {
+                    hour: '2-digit',
+                    minute: '2-digit',
+                    second: '2-digit',
+                  })}
+                </span>
+              )}
+            </button>
 
             <button
               type="button"
@@ -246,6 +306,54 @@ export const Header: React.FC<HeaderProps> = ({
               <span>الخصوصية</span>
             </button>
 
+            {(isAdmin || canUndo || canRedo) && (
+              <div className="flex items-center bg-white/10 rounded-xl border border-white/15 p-0.5 shrink-0">
+                <button
+                  type="button"
+                  disabled={!canUndo}
+                  onClick={onUndo}
+                  title={canUndo ? `تراجع: ${undoLabel} (Ctrl+Z)` : 'لا يوجد إجراء للتراجع (Ctrl+Z)'}
+                  className="px-2 py-1 rounded-lg text-xs font-bold flex items-center gap-1 text-slate-100 hover:bg-white/20 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer transition"
+                >
+                  <Undo2 className="w-3.5 h-3.5 text-cyan-300" />
+                  <span className="hidden xl:inline">تراجع</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={!canRedo}
+                  onClick={onRedo}
+                  title={canRedo ? `إعادة: ${redoLabel} (Ctrl+Y)` : 'لا يوجد إجراء للإعادة (Ctrl+Y)'}
+                  className="px-2 py-1 rounded-lg text-xs font-bold flex items-center gap-1 text-slate-100 hover:bg-white/20 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer transition"
+                >
+                  <Redo2 className="w-3.5 h-3.5 text-cyan-300" />
+                  <span className="hidden xl:inline">إعادة</span>
+                </button>
+              </div>
+            )}
+
+            {staff.role !== 'technician' &&
+              (activeShift ? (
+                <button
+                  type="button"
+                  onClick={onCloseShiftClick}
+                  title={`وردية مفتوحة (${activeShift.openedByName}) — اضغط لإنهاء الدوام وإغلاق الوردية`}
+                  className="px-2.5 py-1.5 rounded-xl border border-rose-400/50 bg-rose-500/20 hover:bg-rose-500/35 text-rose-100 text-xs font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition"
+                >
+                  <LogOut className="w-3.5 h-3.5 text-rose-300" />
+                  <span>إنهاء الدوام</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={onOpenShiftClick}
+                  title="الوردية مغلقة — اضغط لفتح وردية الصندوق"
+                  className="px-2.5 py-1.5 rounded-xl border border-amber-400/60 bg-amber-500/25 hover:bg-amber-500/40 text-amber-100 text-xs font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition animate-pulse"
+                >
+                  <Unlock className="w-3.5 h-3.5 text-amber-300" />
+                  <span>فتح وردية</span>
+                </button>
+              ))}
+
             <button
               type="button"
               onClick={onQuickLock}
@@ -255,18 +363,6 @@ export const Header: React.FC<HeaderProps> = ({
               <Lock className="w-3.5 h-3.5 text-cyan-300" />
               <span>قفل</span>
             </button>
-
-            {isAdmin && (
-              <a
-                href="/TZS_TechZoneStore_Standalone.html"
-                download="TZS_TechZoneStore.html"
-                title="تنزيل ملف HTML مستقل يفتح مباشرة في المتصفح بدون سيرفر"
-                className="px-2.5 py-1.5 rounded-xl bg-gradient-to-l from-cyan-400 to-purple-500 text-[#0B1026] hover:brightness-110 text-xs font-black flex items-center gap-1 whitespace-nowrap shrink-0 transition"
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span>أوفلاين</span>
-              </a>
-            )}
           </div>
         </div>
 

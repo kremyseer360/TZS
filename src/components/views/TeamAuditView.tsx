@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ShieldCheck, Trash2, UserPlus, Users } from 'lucide-react';
+import { Eye, EyeOff, RefreshCw, ShieldCheck, Trash2, UserPlus, Users } from 'lucide-react';
 import type { AuditLogEntry, CurrencyCode, StaffRole, StaffUser, TeamInvite } from '../../types';
 import { formatPrimaryMoney } from '../../utils/helpers';
 
@@ -8,14 +8,16 @@ interface TeamAuditViewProps {
   staffUsers: StaffUser[];
   teamInvites: TeamInvite[];
   auditLogs: AuditLogEntry[];
+  loadingTeamAudit?: boolean;
+  onRefreshTeamAudit?: () => void;
   primaryCurrency: CurrencyCode;
   exchangeRate: number;
-  onSaveInvite: (params: {
-    email: string;
+  onCreateStaffAccount: (params: {
     displayName: string;
+    username: string;
+    password: string;
     role: StaffRole;
-    active: boolean;
-  }) => void;
+  }) => Promise<boolean>;
   onUpdateStaff: (user: StaffUser, role: StaffRole, active: boolean) => void;
   onDeleteInvite: (inviteId: string) => void;
 }
@@ -31,29 +33,42 @@ export const TeamAuditView: React.FC<TeamAuditViewProps> = ({
   staffUsers,
   teamInvites,
   auditLogs,
+  loadingTeamAudit = false,
+  onRefreshTeamAudit,
   primaryCurrency,
   exchangeRate,
-  onSaveInvite,
+  onCreateStaffAccount,
   onUpdateStaff,
   onDeleteInvite,
 }) => {
-  const [email, setEmail] = useState('');
   const [displayName, setDisplayName] = useState('');
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [showPass, setShowPass] = useState(false);
   const [role, setRole] = useState<StaffRole>('cashier');
+  const [creating, setCreating] = useState(false);
   const [logSearch, setLogSearch] = useState('');
 
-  const handleAddInvite = (e: React.FormEvent) => {
+  const handleCreateStaff = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!email.trim() || !displayName.trim()) return;
-    onSaveInvite({
-      email: email.trim().toLowerCase(),
-      displayName: displayName.trim(),
-      role,
-      active: true,
-    });
-    setEmail('');
-    setDisplayName('');
-    setRole('cashier');
+    if (!displayName.trim() || !username.trim() || password.length < 6) return;
+    setCreating(true);
+    try {
+      const ok = await onCreateStaffAccount({
+        displayName: displayName.trim(),
+        username: username.trim(),
+        password,
+        role,
+      });
+      if (ok) {
+        setDisplayName('');
+        setUsername('');
+        setPassword('');
+        setRole('cashier');
+      }
+    } finally {
+      setCreating(false);
+    }
   };
 
   const filteredLogs = auditLogs.filter((l) => {
@@ -70,37 +85,57 @@ export const TeamAuditView: React.FC<TeamAuditViewProps> = ({
   return (
     <section className="space-y-4">
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-        {/* Invite & Staff Management */}
+        {/* Create Staff Account + Active Team List */}
         <div className="lg:col-span-5 space-y-4">
           <form
-            onSubmit={handleAddInvite}
+            onSubmit={handleCreateStaff}
             className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3"
           >
             <h3 className="font-extrabold text-sm text-[#151942] flex items-center gap-1.5">
               <UserPlus className="w-4 h-4 text-purple-600" />
-              <span>إضافة موظف جديد (حساب Google)</span>
+              <span>إنشاء حساب موظف (اسم مستخدم + كلمة مرور)</span>
             </h3>
             <p className="text-[11px] text-slate-600 leading-relaxed">
-              أدخل بريد Google الخاص بالموظف ودوره. عند دخوله بحسابه ستُفعّل صلاحياته تلقائياً.
+              أنشئ حساباً مباشراً للموظف باسم مستخدم وكلمة مرور دون الحاجة لإيميل Google، وحدد صلاحيته بدقة.
             </p>
             <div className="space-y-2 text-xs">
               <input
                 type="text"
                 value={displayName}
                 onChange={(e) => setDisplayName(e.target.value)}
-                placeholder="اسم الموظف (مثلاً: أحمد - كاشير)"
+                placeholder="اسم الموظف الظاهر (مثلاً: أحمد - كاشير)"
                 className="w-full p-2 border border-slate-200 rounded-lg outline-none focus:border-cyan-500"
                 required
               />
               <input
-                type="email"
+                type="text"
                 dir="ltr"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="employee@gmail.com"
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                placeholder="اسم المستخدم بالإنجليزي (مثل: ahmed1)"
                 className="w-full p-2 border border-slate-200 rounded-lg font-mono outline-none focus:border-cyan-500"
                 required
               />
+              <div className="relative flex items-center">
+                <input
+                  type={showPass ? 'text' : 'password'}
+                  dir="ltr"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="كلمة المرور (6 أحرف أو أرقام على الأقل)"
+                  className="w-full p-2 pl-9 border border-slate-200 rounded-lg font-mono outline-none focus:border-cyan-500"
+                  required
+                  minLength={6}
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPass((v) => !v)}
+                  className="absolute left-2.5 text-slate-400 hover:text-slate-700 cursor-pointer"
+                  aria-label="إظهار أو إخفاء كلمة المرور"
+                >
+                  {showPass ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                </button>
+              </div>
               <select
                 value={role}
                 onChange={(e) => setRole(e.target.value as StaffRole)}
@@ -112,9 +147,10 @@ export const TeamAuditView: React.FC<TeamAuditViewProps> = ({
               </select>
               <button
                 type="submit"
-                className="w-full py-2.5 bg-gradient-to-l from-cyan-500 to-purple-700 text-white font-extrabold rounded-xl cursor-pointer"
+                disabled={creating}
+                className="w-full py-2.5 bg-gradient-to-l from-cyan-500 to-purple-700 disabled:opacity-60 text-white font-extrabold rounded-xl cursor-pointer"
               >
-                تفعيل دعوة الموظف
+                {creating ? 'جاري إنشاء الحساب...' : 'إنشاء وتفعيل حساب الموظف'}
               </button>
             </div>
           </form>
@@ -131,16 +167,17 @@ export const TeamAuditView: React.FC<TeamAuditViewProps> = ({
                 return (
                   <div key={u.uid} className="py-2.5 space-y-1.5">
                     <div className="flex items-center justify-between gap-2">
-                      <div>
-                        <div className="font-bold text-[#151942]">
+                      <div className="min-w-0">
+                        <div className="font-bold text-[#151942] truncate">
                           {u.displayName} {isSelf ? '· (أنت)' : ''}
                         </div>
-                        <div className="text-[11px] text-slate-500 font-mono" dir="ltr">
+                        <div className="text-[11px] text-slate-500 font-mono truncate" dir="ltr">
+                          {u.username ? `@${u.username} · ` : ''}
                           {u.email}
                         </div>
                       </div>
                       <span
-                        className={`text-[11px] font-bold ${
+                        className={`text-[11px] font-bold shrink-0 ${
                           u.active ? 'text-emerald-700' : 'text-rose-600'
                         }`}
                       >
@@ -179,11 +216,11 @@ export const TeamAuditView: React.FC<TeamAuditViewProps> = ({
             </div>
           </div>
 
-          {/* Pending Invites */}
+          {/* Legacy Google Email Invites (if any exist) */}
           {teamInvites.length > 0 && (
             <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-2.5">
               <h3 className="font-extrabold text-xs text-slate-700">
-                قائمة الإيميلات المصرح لها ({teamInvites.length})
+                دعوات Google السابقة ({teamInvites.length})
               </h3>
               <div className="divide-y divide-slate-100 text-xs">
                 {teamInvites.map((inv) => (
@@ -216,15 +253,28 @@ export const TeamAuditView: React.FC<TeamAuditViewProps> = ({
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
             <h3 className="font-extrabold text-sm text-[#151942] flex items-center gap-1.5">
               <ShieldCheck className="w-4 h-4 text-emerald-600" />
-              <span>سجل مراقبة حركات الموظفين (غير قابل للحذف)</span>
+              <span>سجل مراقبة حركات الموظفين (آخر 80 حركة)</span>
             </h3>
-            <input
-              type="text"
-              value={logSearch}
-              onChange={(e) => setLogSearch(e.target.value)}
-              placeholder="بحث بالموظف أو العملية أو الفاتورة..."
-              className="px-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg outline-none focus:border-cyan-500"
-            />
+            <div className="flex items-center gap-2">
+              {onRefreshTeamAudit && (
+                <button
+                  type="button"
+                  disabled={loadingTeamAudit}
+                  onClick={onRefreshTeamAudit}
+                  className="px-2.5 py-1.5 text-xs font-bold bg-slate-100 hover:bg-slate-200 disabled:opacity-60 text-[#151942] rounded-lg flex items-center gap-1 cursor-pointer"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${loadingTeamAudit ? 'animate-spin' : ''}`} />
+                  <span>{loadingTeamAudit ? 'جاري التحديث...' : 'تحديث'}</span>
+                </button>
+              )}
+              <input
+                type="text"
+                value={logSearch}
+                onChange={(e) => setLogSearch(e.target.value)}
+                placeholder="بحث بالموظف أو العملية أو الفاتورة..."
+                className="px-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg outline-none focus:border-cyan-500"
+              />
+            </div>
           </div>
 
           <div className="divide-y divide-slate-100 max-h-[65vh] overflow-y-auto text-xs">

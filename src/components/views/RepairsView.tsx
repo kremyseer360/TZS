@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Edit3, FileCheck, MessageCircle, Plus, Printer, Tag, XCircle } from 'lucide-react';
+import { Edit3, FileCheck, MessageCircle, Plus, Printer, Tag, Trash2, XCircle } from 'lucide-react';
 import type { RepairOrder, RepairStatus, StaffRole, StoreState } from '../../types';
 import {
   formatPrimaryMoney,
@@ -17,6 +17,7 @@ interface RepairsViewProps {
   onEditRepair: (rep: RepairOrder) => void;
   onUpdateStatus: (rep: RepairOrder, status: RepairStatus) => void;
   onCancelRepair: (rep: RepairOrder) => void;
+  onDeleteRepair: (rep: RepairOrder) => void;
   onBillRepair: (rep: RepairOrder) => void;
   onPrintTicket: (rep: RepairOrder) => void;
   onPrintSticker: (rep: RepairOrder) => void;
@@ -49,6 +50,7 @@ export const RepairsView: React.FC<RepairsViewProps> = ({
   onEditRepair,
   onUpdateStatus,
   onCancelRepair,
+  onDeleteRepair,
   onBillRepair,
   onPrintTicket,
   onPrintSticker,
@@ -298,7 +300,7 @@ export const RepairsView: React.FC<RepairsViewProps> = ({
                   </div>
 
                   {(!isTerminal || isAdmin) && (
-                    <div className="flex items-center justify-between gap-2 pt-1 text-[11px]">
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px]">
                       {(!isTerminal || isAdmin) && (
                         <button
                           type="button"
@@ -309,16 +311,29 @@ export const RepairsView: React.FC<RepairsViewProps> = ({
                           <span>تعديل التفاصيل / القطعة</span>
                         </button>
                       )}
-                      {isAdmin && r.status !== 'ملغي' && !billed && (
-                        <button
-                          type="button"
-                          onClick={() => onCancelRepair(r)}
-                          className="text-rose-600 hover:text-rose-800 font-bold flex items-center gap-1 cursor-pointer"
-                        >
-                          <XCircle className="w-3 h-3" />
-                          <span>إلغاء الصيانة</span>
-                        </button>
-                      )}
+                      <div className="flex items-center gap-2.5">
+                        {isAdmin && r.status !== 'ملغي' && !billed && (
+                          <button
+                            type="button"
+                            onClick={() => onCancelRepair(r)}
+                            className="text-rose-600 hover:text-rose-800 font-bold flex items-center gap-1 cursor-pointer"
+                          >
+                            <XCircle className="w-3 h-3" />
+                            <span>إلغاء الصيانة</span>
+                          </button>
+                        )}
+                        {isAdmin && !billed && (
+                          <button
+                            type="button"
+                            onClick={() => onDeleteRepair(r)}
+                            className="text-rose-700 hover:text-rose-900 font-bold flex items-center gap-1 cursor-pointer"
+                            title="حذف بطاقة الصيانة الخاطئة نهائياً"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                            <span>حذف</span>
+                          </button>
+                        )}
+                      </div>
                     </div>
                   )}
                 </div>

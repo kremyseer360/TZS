@@ -1,11 +1,22 @@
 {
   "entities": {
+    "SystemBootstrap": {
+      "title": "SystemBootstrap",
+      "description": "One-time immutable sentinel indicating initial admin setup has been claimed.",
+      "type": "object",
+      "properties": {
+        "claimed": { "type": "boolean" },
+        "serverCreatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["claimed", "serverCreatedAt"]
+    },
     "StaffUser": {
       "title": "StaffUser",
       "description": "Authenticated shop employee or owner profile with server-validated role and active flag.",
       "type": "object",
       "properties": {
         "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "username": { "type": "string", "minLength": 1, "maxLength": 60 },
         "email": { "type": "string", "format": "email", "minLength": 3, "maxLength": 160 },
         "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
         "role": { "type": "string", "enum": ["admin", "cashier", "technician"] },
@@ -229,6 +240,10 @@
     }
   },
   "firestore": {
+    "/systemBootstrap/{docId}": {
+      "schema": { "$ref": "#/entities/SystemBootstrap" },
+      "description": "One-time immutable bootstrap lock for first-run admin account creation."
+    },
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/StaffUser" },
       "description": "Verified shop team profiles (RBAC source of truth)."

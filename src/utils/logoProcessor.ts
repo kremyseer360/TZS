@@ -1,10 +1,14 @@
 import type { ReceiptConfig, ThermalLogoMode } from '../types';
+import { sanitizeSafeImageSrc } from './helpers';
 
-export const TZS_TRANSPARENT_LOGO = '/assets/tzs-logo-transparent.png';
-export const TZS_THERMAL_LOGO = '/assets/tzs-logo-thermal.png';
+const BASE = import.meta.env.BASE_URL || './';
+export const TZS_TRANSPARENT_LOGO = `${BASE}assets/tzs-logo-transparent.png`;
+export const TZS_THERMAL_LOGO = `${BASE}assets/tzs-logo-thermal.png`;
 
 export function getScreenLogoUrl(cfg: ReceiptConfig): string {
-  return cfg.logoDataUrl ? cfg.logoDataUrl : TZS_TRANSPARENT_LOGO;
+  return cfg.logoDataUrl
+    ? sanitizeSafeImageSrc(cfg.logoDataUrl, TZS_TRANSPARENT_LOGO)
+    : TZS_TRANSPARENT_LOGO;
 }
 
 /**
@@ -17,15 +21,17 @@ export function getThermalLogoUrl(cfg: ReceiptConfig): string {
     return TZS_THERMAL_LOGO;
   }
   if (cfg.thermalLogoDataUrl) {
-    return cfg.thermalLogoDataUrl;
+    return sanitizeSafeImageSrc(cfg.thermalLogoDataUrl, TZS_THERMAL_LOGO);
   }
-  return cfg.logoDataUrl ? cfg.logoDataUrl : TZS_THERMAL_LOGO;
+  return cfg.logoDataUrl
+    ? sanitizeSafeImageSrc(cfg.logoDataUrl, TZS_THERMAL_LOGO)
+    : TZS_THERMAL_LOGO;
 }
 
 export function processLogoForThermal(
   srcUrl: string,
   mode: ThermalLogoMode,
-  targetWidthPx = 1152
+  targetWidthPx = 576
 ): Promise<string> {
   return new Promise((resolve) => {
     const img = new Image();
@@ -143,7 +149,7 @@ export function processUploadedLogoTransparent(file: File): Promise<string> {
     reader.onload = (e) => {
       const img = new Image();
       img.onload = () => {
-        const maxDim = 800;
+        const maxDim = 420;
         let w = img.width;
         let h = img.height;
         if (w > maxDim || h > maxDim) {

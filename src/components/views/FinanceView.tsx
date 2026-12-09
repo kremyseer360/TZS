@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
-import { Lock, Printer, Unlock, Wallet } from 'lucide-react';
-import type { Debt, ShiftRecord, StaffRole, StoreState } from '../../types';
+import { Check, Edit3, Lock, Printer, Trash2, Unlock, Wallet, X } from 'lucide-react';
+import type { Debt, Expense, ShiftRecord, StaffRole, StoreState } from '../../types';
 import {
   formatPrimaryMoney,
   formatSecondaryMoney,
@@ -16,10 +16,13 @@ interface FinanceViewProps {
   shifts: ShiftRecord[];
   userRole: StaffRole;
   onAddExpense: (title: string, amountUsd: number) => void;
+  onUpdateExpense: (exp: Expense, title: string, amountUsd: number) => void;
+  onDeleteExpense: (exp: Expense) => void;
+  onDeleteDebt: (debt: Debt) => void;
   onOpenDebtPayment: (debt: Debt) => void;
   onPrintZReport: (dateStr: string) => void;
   onOpenShift: (openingCashUsd: number) => void;
-  onCloseShift: (shift: ShiftRecord, closingCashUsd: number, expectedCashUsd: number, notes: string) => void;
+  onRequestCloseShift: () => void;
 }
 
 export const FinanceView: React.FC<FinanceViewProps> = ({
@@ -27,16 +30,21 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
   shifts,
   userRole,
   onAddExpense,
+  onUpdateExpense,
+  onDeleteExpense,
+  onDeleteDebt,
   onOpenDebtPayment,
   onPrintZReport,
   onOpenShift,
-  onCloseShift,
+  onRequestCloseShift,
 }) => {
   const [zDate, setZDate] = useState(() => toLocalDateStr(Date.now()));
   const [expTitle, setExpTitle] = useState('');
   const [expAmount, setExpAmount] = useState('');
   const [shiftCashInput, setShiftCashInput] = useState('');
-  const [shiftNotes, setShiftNotes] = useState('');
+  const [editingExpId, setEditingExpId] = useState<string | null>(null);
+  const [editExpTitle, setEditExpTitle] = useState('');
+  const [editExpAmount, setEditExpAmount] = useState('');
 
   const cur = state.settings.primaryCurrency;
   const rate = state.settings.exchangeRate || 1;
@@ -56,18 +64,27 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
     setExpAmount('');
   };
 
-  const handleShiftSubmit = () => {
+  const handleOpenShiftSubmit = () => {
     const raw = parseFloat(shiftCashInput) || 0;
     const usd = Math.max(0, cur === 'SYP' ? raw / rate : raw);
-    if (!activeShift) {
-      onOpenShift(usd);
-      setShiftCashInput('');
-    } else {
-      const expected = Math.max(0, activeShift.openingCashUsd + z.netDrawerCash);
-      onCloseShift(activeShift, usd, expected, shiftNotes.trim());
-      setShiftCashInput('');
-      setShiftNotes('');
-    }
+    onOpenShift(usd);
+    setShiftCashInput('');
+  };
+
+  const startEditExpense = (exp: Expense) => {
+    setEditingExpId(exp.id);
+    setEditExpTitle(exp.title);
+    setEditExpAmount(
+      cur === 'SYP' ? String(Math.round(exp.amount * rate)) : String(Number(exp.amount.toFixed(2)))
+    );
+  };
+
+  const saveEditExpense = (exp: Expense) => {
+    const raw = parseFloat(editExpAmount) || 0;
+    if (!editExpTitle.trim() || raw <= 0) return;
+    const usd = cur === 'SYP' ? raw / rate : raw;
+    onUpdateExpense(exp, editExpTitle.trim(), usd);
+    setEditingExpId(null);
   };
 
   return (
@@ -100,68 +117,95 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
       </div>
 
       {/* Shift Open / Close Bar */}
-      <div className="bg-white border border-slate-200 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
-        <div>
-          <div className="font-extrabold text-[#151942] flex items-center gap-1.5">
-            {activeShift ? (
-              <Unlock className="w-4 h-4 text-emerald-600" />
-            ) : (
-              <Lock className="w-4 h-4 text-slate-500" />
-            )}
-            <span>
-              {activeShift
-                ? `وردية مفتوحة حالياً · بدأها: ${activeShift.openedByName}`
-                : 'لا توجد وردية صندوق مفتوحة حالياً'}
-            </span>
-          </div>
-          {activeShift && (
-            <div className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
-              الرصيد الافتتاحي: {formatPrimaryMoney(activeShift.openingCashUsd, cur, rate)} ·
-              المتوقع الآن في الدرج:{' '}
-              <strong className="text-[#151942]">
-                {formatPrimaryMoney(
-                  Math.max(0, activeShift.openingCashUsd + z.netDrawerCash),
-                  cur,
-                  rate
-                )}
-              </strong>
+      <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <div className="font-extrabold text-[#151942] flex items-center gap-1.5">
+              {activeShift ? (
+                <Unlock className="w-4 h-4 text-emerald-600" />
+              ) : (
+                <Lock className="w-4 h-4 text-amber-600" />
+              )}
+              <span>
+                {activeShift
+                  ? `وردية مفتوحة حالياً · بدأها: ${activeShift.openedByName}`
+                  : 'الوردية مغلقة حالياً — افتح وردية لبدء البيع وحركات الصندوق'}
+              </span>
             </div>
-          )}
+            {activeShift && (
+              <div className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
+                الرصيد الافتتاحي: {formatPrimaryMoney(activeShift.openingCashUsd, cur, rate)} ·
+                المتوقع الآن في الدرج:{' '}
+                <strong className="text-[#151942]">
+                  {formatPrimaryMoney(
+                    Math.max(0, activeShift.openingCashUsd + z.netDrawerCash),
+                    cur,
+                    rate
+                  )}
+                </strong>
+              </div>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {!activeShift ? (
+              <>
+                <input
+                  type="number"
+                  min={0}
+                  step={cur === 'SYP' ? 5000 : 1}
+                  value={shiftCashInput}
+                  onChange={(e) => setShiftCashInput(e.target.value)}
+                  placeholder={`رصيد افتتاح الدرج (${cur === 'SYP' ? 'ل.س' : '$'})`}
+                  className="w-44 px-3 py-1.5 border border-slate-200 rounded-lg tabular-nums outline-none focus:border-cyan-500"
+                />
+                <button
+                  type="button"
+                  onClick={handleOpenShiftSubmit}
+                  className="px-4 py-1.5 rounded-xl font-bold text-white cursor-pointer bg-emerald-600 hover:bg-emerald-700"
+                >
+                  فتح وردية
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={onRequestCloseShift}
+                className="px-4 py-2 rounded-xl font-bold text-white cursor-pointer bg-rose-600 hover:bg-rose-700"
+              >
+                إغلاق الوردية وإنهاء الدوام
+              </button>
+            )}
+          </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <input
-            type="number"
-            min={0}
-            step={cur === 'SYP' ? 5000 : 1}
-            value={shiftCashInput}
-            onChange={(e) => setShiftCashInput(e.target.value)}
-            placeholder={
-              activeShift
-                ? `الجرد الفعلي (${cur === 'SYP' ? 'ل.س' : '$'})`
-                : `رصيد افتتاح الدرج (${cur === 'SYP' ? 'ل.س' : '$'})`
-            }
-            className="w-40 px-3 py-1.5 border border-slate-200 rounded-lg tabular-nums outline-none focus:border-cyan-500"
-          />
-          {activeShift && (
-            <input
-              type="text"
-              value={shiftNotes}
-              onChange={(e) => setShiftNotes(e.target.value)}
-              placeholder="ملاحظة الإغلاق (اختياري)"
-              className="w-44 px-3 py-1.5 border border-slate-200 rounded-lg outline-none focus:border-cyan-500"
-            />
-          )}
-          <button
-            type="button"
-            onClick={handleShiftSubmit}
-            className={`px-4 py-1.5 rounded-xl font-bold text-white cursor-pointer ${
-              activeShift ? 'bg-rose-600 hover:bg-rose-700' : 'bg-emerald-600 hover:bg-emerald-700'
-            }`}
-          >
-            {activeShift ? 'إغلاق الوردية' : 'فتح وردية'}
-          </button>
-        </div>
+        {shifts.filter((s) => s.status === 'closed').length > 0 && (
+          <div className="border-t border-slate-100 pt-2.5">
+            <div className="text-[11px] font-bold text-slate-500 mb-1.5">آخر الورديات المغلقة:</div>
+            <div className="flex flex-wrap gap-2">
+              {shifts
+                .filter((s) => s.status === 'closed')
+                .slice(0, 4)
+                .map((s) => (
+                  <div
+                    key={s.id}
+                    className="bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5 text-[11px] text-slate-700"
+                  >
+                    <span className="font-bold text-[#151942]">{s.openedByName}</span> ·{' '}
+                    <span className="tabular-nums">
+                      فعلي: {formatPrimaryMoney(s.closingCashUsd || 0, cur, rate)}
+                    </span>
+                    {s.closedAtMs && (
+                      <span className="text-slate-400 mr-1.5 tabular-nums">
+                        ({new Date(s.closedAtMs).toLocaleDateString('ar-SY')})
+                      </span>
+                    )}
+                    {s.notes && <span className="text-purple-700 block text-[10px]">{s.notes}</span>}
+                  </div>
+                ))}
+            </div>
+          </div>
+        )}
       </div>
 
       <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
@@ -285,22 +329,80 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
               <div className="py-6 text-center text-slate-400">لا توجد مصاريف مسجلة</div>
             ) : (
               state.expenses.map((e) => (
-                <div key={e.id} className="py-2 flex items-center justify-between">
-                  <div>
-                    <div className="font-bold text-[#151942]">{e.title}</div>
-                    <div className="text-[10px] text-slate-400">
-                      {new Date(e.createdAt).toLocaleDateString('ar-SY')}
-                      {e.createdByName ? ` · ${e.createdByName}` : ''}
+                <div key={e.id} className="py-2 flex items-center justify-between gap-2">
+                  {editingExpId === e.id ? (
+                    <div className="flex-1 flex items-center gap-1.5">
+                      <input
+                        type="text"
+                        value={editExpTitle}
+                        onChange={(ev) => setEditExpTitle(ev.target.value)}
+                        className="flex-1 px-2 py-1 border border-cyan-500 rounded-lg text-xs outline-none"
+                      />
+                      <input
+                        type="number"
+                        step={cur === 'SYP' ? 1000 : 0.5}
+                        value={editExpAmount}
+                        onChange={(ev) => setEditExpAmount(ev.target.value)}
+                        className="w-24 px-2 py-1 border border-cyan-500 rounded-lg text-xs tabular-nums outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => saveEditExpense(e)}
+                        className="p-1.5 rounded-lg bg-emerald-600 text-white cursor-pointer"
+                        title="حفظ التعديل"
+                      >
+                        <Check className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEditingExpId(null)}
+                        className="p-1.5 rounded-lg bg-slate-200 text-slate-700 cursor-pointer"
+                        title="إلغاء"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
                     </div>
-                  </div>
-                  <div className="text-left">
-                    <span className="font-extrabold text-rose-600 tabular-nums">
-                      -{formatPrimaryMoney(e.amount, cur, rate)}
-                    </span>
-                    <div className="text-[10px] text-slate-400 tabular-nums">
-                      {formatSecondaryMoney(e.amount, cur, rate)}
-                    </div>
-                  </div>
+                  ) : (
+                    <>
+                      <div>
+                        <div className="font-bold text-[#151942]">{e.title}</div>
+                        <div className="text-[10px] text-slate-400">
+                          {new Date(e.createdAt).toLocaleDateString('ar-SY')}
+                          {e.createdByName ? ` · ${e.createdByName}` : ''}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <div className="text-left">
+                          <span className="font-extrabold text-rose-600 tabular-nums">
+                            -{formatPrimaryMoney(e.amount, cur, rate)}
+                          </span>
+                          <div className="text-[10px] text-slate-400 tabular-nums">
+                            {formatSecondaryMoney(e.amount, cur, rate)}
+                          </div>
+                        </div>
+                        {isAdmin && (
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => startEditExpense(e)}
+                              title="تعديل المصروف (للمدير)"
+                              className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer"
+                            >
+                              <Edit3 className="w-3 h-3" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onDeleteExpense(e)}
+                              title="حذف المصروف الخاطئ (للمدير)"
+                              className="p-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 cursor-pointer"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    </>
+                  )}
                 </div>
               ))
             )}
@@ -362,6 +464,16 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                         >
                           <Wallet className="w-3 h-3" />
                           <span>دفعة / تسديد</span>
+                        </button>
+                      )}
+                      {isAdmin && (
+                        <button
+                          type="button"
+                          onClick={() => onDeleteDebt(d)}
+                          title="حذف سجل الدين الخاطئ (للمدير)"
+                          className="p-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 cursor-pointer"
+                        >
+                          <Trash2 className="w-3 h-3" />
                         </button>
                       )}
                     </div>

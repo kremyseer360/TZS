@@ -26,9 +26,6 @@ export function defaultReceiptCfg(): ReceiptConfig {
     fontSize: '12',
     stickerW: 40,
     stickerH: 25,
-    supaUrl: '',
-    supaKey: '',
-    autoSync: false,
   };
 }
 
@@ -147,58 +144,4 @@ export function loadStoreState(): StoreState {
 
 export function saveStoreState(state: StoreState): void {
   localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-}
-
-export async function pushStateToSupabase(state: StoreState): Promise<void> {
-  const url = (state.receiptCfg.supaUrl || '').replace(/\/$/, '');
-  const key = state.receiptCfg.supaKey || '';
-  if (!url || !key) {
-    throw new Error('MISSING_CREDENTIALS');
-  }
-  const checkRes = await fetch(`${url}/rest/v1/tzs_store_backups?id=eq.main_store`, {
-    method: 'GET',
-    headers: { apikey: key, Authorization: `Bearer ${key}` },
-  });
-  if (!checkRes.ok) throw new Error('HTTP ' + checkRes.status);
-  const existing = (await checkRes.json()) as unknown[];
-  const payload = { id: 'main_store', payload: state, updated_at: new Date().toISOString() };
-  const writeRes = await fetch(
-    existing && existing.length > 0
-      ? `${url}/rest/v1/tzs_store_backups?id=eq.main_store`
-      : `${url}/rest/v1/tzs_store_backups`,
-    {
-      method: existing && existing.length > 0 ? 'PATCH' : 'POST',
-      headers: {
-        apikey: key,
-        Authorization: `Bearer ${key}`,
-        'Content-Type': 'application/json',
-        Prefer: 'return=minimal',
-      },
-      body: JSON.stringify(payload),
-    }
-  );
-  if (!writeRes.ok) throw new Error('HTTP ' + writeRes.status);
-}
-
-export async function pullStateFromSupabase(
-  supaUrl: string,
-  supaKey: string
-): Promise<StoreState | null> {
-  const url = (supaUrl || '').replace(/\/$/, '');
-  const key = supaKey || '';
-  if (!url || !key) throw new Error('MISSING_CREDENTIALS');
-  const res = await fetch(`${url}/rest/v1/tzs_store_backups?id=eq.main_store&select=payload`, {
-    headers: { apikey: key, Authorization: `Bearer ${key}` },
-  });
-  if (!res.ok) throw new Error('HTTP ' + res.status);
-  const rows = (await res.json()) as Array<{ payload?: StoreState }>;
-  if (rows && rows.length > 0 && rows[0].payload) {
-    return {
-      ...createSeedState(),
-      ...rows[0].payload,
-      settings: { ...createSeedState().settings, ...(rows[0].payload.settings || {}) },
-      receiptCfg: { ...defaultReceiptCfg(), ...(rows[0].payload.receiptCfg || {}) },
-    };
-  }
-  return null;
 }

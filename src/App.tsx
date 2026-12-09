@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { GoogleAuthProvider, onAuthStateChanged, signInWithPopup, signOut } from 'firebase/auth';
-import { collection, doc, limit, onSnapshot, query } from 'firebase/firestore';
+import { collection, doc, limit, onSnapshot, orderBy, query } from 'firebase/firestore';
 import { AuthGate } from './components/AuthGate';
 import { Header } from './components/Header';
 import { BarcodeLabelModal } from './components/modals/BarcodeLabelModal';
@@ -12,6 +12,7 @@ import { ProductModal } from './components/modals/ProductModal';
 import { RepairBillingModal } from './components/modals/RepairBillingModal';
 import { RepairModal } from './components/modals/RepairModal';
 import { ReturnInvoiceModal } from './components/modals/ReturnInvoiceModal';
+import { ShiftModal } from './components/modals/ShiftModal';
 import { DashboardView } from './components/views/DashboardView';
 import { FinanceView } from './components/views/FinanceView';
 import { InventoryView } from './components/views/InventoryView';
@@ -43,29 +44,41 @@ import type {
 import {
   addExpenseCloud,
   billRepairCloud,
+  checkAdminBootstrapOpen,
   checkoutSaleCloud,
   clearStoreCloud,
   closeShiftCloud,
   createRepairCloud,
+  createStaffUserWithPasswordCloud,
+  deleteDebtCloud,
+  deleteExpenseCloud,
   deleteProductCloud,
+  deleteRepairCloud,
   deleteTeamInviteCloud,
   ensureStaffProfile,
+  fetchAdminTeamAndAuditCloud,
+  loginWithUsernamePassword,
   migrateLocalStoreToFirestore,
   openShiftCloud,
   recordDebtPaymentCloud,
+  registerInitialAdminCloud,
   restoreBackupCloud,
   returnInvoiceCloud,
   saveShopConfigCloud,
+  updateExpenseCloud,
   updateRepairCloud,
+  updateShopPreferencesCloud,
   updateStaffUserCloud,
   upsertProductCloud,
-  upsertTeamInviteCloud,
+  verifyLiveCloudSync,
+  type CloudSyncReport,
 } from './utils/cloudSync';
 import {
   getDailyStats,
   isRepairAlreadyBilled,
   nextSequentialId,
   normalizeBarcode,
+  toLocalDateStr,
 } from './utils/helpers';
 import {
   buildCustomReceiptHtml,
@@ -89,8 +102,15 @@ const TAB_ROLES: Record<TabId, StaffRole[]> = {
   settings: ['admin'],
 };
 
+interface AdminUndoEntry {
+  label: string;
+  undo: () => Promise<void>;
+  redo: (() => Promise<void>) | null;
+}
+
 export default function App() {
   const [authLoading, setAuthLoading] = useState(true);
+  const [bootstrapOpen, setBootstrapOpen] = useState(false);
   const [firebaseEmail, setFirebaseEmail] = useState<string | null>(null);
   const [staff, setStaff] = useState<StaffUser | null>(null);
   const [locked, setLocked] = useState(false);
@@ -99,19 +119,39 @@ export default function App() {
 
   const [state, setState] = useState<StoreState>(() => loadStoreState());
   const [shifts, setShifts] = useState<ShiftRecord[]>([]);
+  const [shiftsLoaded, setShiftsLoaded] = useState(false);
+  const [ledgerLoaded, setLedgerLoaded] = useState({
+    invoices: false,
+    expenses: false,
+    debts: false,
+    repairs: false,
+  });
   const [staffUsers, setStaffUsers] = useState<StaffUser[]>([]);
   const [teamInvites, setTeamInvites] = useState<TeamInvite[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
+  const [loadingTeamAudit, setLoadingTeamAudit] = useState(false);
 
   const [activeTab, setActiveTab] = useState<TabId>('pos');
   const [cart, setCart] = useState<CartItem[]>([]);
+  const [cartHistory, setCartHistory] = useState<CartItem[][]>([]);
+  const [cartFuture, setCartFuture] = useState<CartItem[][]>([]);
+  const [adminHistory, setAdminHistory] = useState<AdminUndoEntry[]>([]);
+  const [adminFuture, setAdminFuture] = useState<AdminUndoEntry[]>([]);
+
   const [repairSearch, setRepairSearch] = useState('');
   const [unknownBarcode, setUnknownBarcode] = useState('');
   const [cloudStatus, setCloudStatus] = useState('جاري الاتصال...');
+  const [lastSyncAt, setLastSyncAt] = useState<number | null>(null);
+  const [syncReport, setSyncReport] = useState<CloudSyncReport | null>(null);
+  const [checkingSync, setCheckingSync] = useState(false);
   const [soundMuted, setSoundMutedState] = useState(() => isSoundMuted());
   const [toast, setToast] = useState<{ text: string; tone: 'ok' | 'warn' } | null>(null);
 
   // Modal States
+  const [shiftModalState, setShiftModalState] = useState<{
+    open: boolean;
+    mode: 'open' | 'close';
+  }>({ open: false, mode: 'open' });
   const [customItemOpen, setCustomItemOpen] = useState(false);
   const [repairModalState, setRepairModalState] = useState<{
     open: boolean;
@@ -128,10 +168,15 @@ export default function App() {
   const [debtPaymentTarget, setDebtPaymentTarget] = useState<Debt | null>(null);
   const [labelProduct, setLabelProduct] = useState<Product | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Product | null>(null);
+  const [deleteExpenseTarget, setDeleteExpenseTarget] = useState<Expense | null>(null);
+  const [deleteDebtTarget, setDeleteDebtTarget] = useState<Debt | null>(null);
+  const [deleteRepairTarget, setDeleteRepairTarget] = useState<RepairOrder | null>(null);
   const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
 
   const barcodeInputRef = useRef<HTMLInputElement | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const autoClosingShiftIdRef = useRef<string | null>(null);
+  const undoBusyRef = useRef(false);
 
   if (fatalError) {
     throw fatalError;
@@ -157,7 +202,7 @@ export default function App() {
     [notify]
   );
 
-  // Firebase Google Auth listener + profile provisioning + 1-time migration
+  // Firebase Auth listener + bootstrap status + profile provisioning + 1-time migration
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (user) => {
       if (!user) {
@@ -165,9 +210,18 @@ export default function App() {
         setStaff(null);
         setLocked(false);
         setShifts([]);
+        setShiftsLoaded(false);
+        setLedgerLoaded({ invoices: false, expenses: false, debts: false, repairs: false });
+        setCart([]);
+        setCartHistory([]);
+        setCartFuture([]);
+        setAdminHistory([]);
+        setAdminFuture([]);
+        autoClosingShiftIdRef.current = null;
         setStaffUsers([]);
         setTeamInvites([]);
         setAuditLogs([]);
+        checkAdminBootstrapOpen().then((open) => setBootstrapOpen(open));
         setAuthLoading(false);
         return;
       }
@@ -187,15 +241,24 @@ export default function App() {
               : 'pos'
           );
           if (profile.role === 'admin') {
-            const localSnapshot = loadStoreState();
-            const migrated = await migrateLocalStoreToFirestore(localSnapshot, profile);
-            if (migrated) {
-              notify('تم ترحيل بيانات المتصفح المحلية إلى السحابة تلقائياً');
+            try {
+              const localSnapshot = loadStoreState();
+              const migrated = await migrateLocalStoreToFirestore(localSnapshot, profile);
+              if (migrated) {
+                notify('تم ترحيل بيانات المتصفح المحلية إلى السحابة تلقائياً');
+              }
+            } catch (migErr) {
+              console.warn('Non-fatal migration issue:', migErr);
             }
           }
         }
       } catch (err) {
-        setFatalError(err instanceof Error ? err : new Error(String(err)));
+        const msg = err instanceof Error ? err.message : String(err);
+        if (msg.includes('client is offline') || msg.includes('unavailable')) {
+          setAuthError('تعذّر الوصول إلى قاعدة البيانات السحابية حالياً. تحقق من اتصال الإنترنت أو VPN ثم حدّث الصفحة.');
+        } else {
+          setFatalError(err instanceof Error ? err : new Error(msg));
+        }
       } finally {
         setAuthLoading(false);
       }
@@ -208,9 +271,9 @@ export default function App() {
     if (!staff || !staff.active) return;
     setCloudStatus('متزامن سحابياً');
 
-    const handleSnapError = (err: unknown, path: string) => {
+    const handleSnapError = (err: unknown, path: string, op: OperationType = OperationType.LIST) => {
       try {
-        handleFirestoreError(err, OperationType.LIST, path);
+        handleFirestoreError(err, op, path);
       } catch (wrapped) {
         setFatalError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
       }
@@ -259,14 +322,16 @@ export default function App() {
               stickerH: Number(d.stickerH) || 25,
             },
           }));
+          setCloudStatus('متزامن سحابياً');
+          setLastSyncAt(Date.now());
         },
-        (err) => handleSnapError(err, 'shopConfig/main')
+        (err) => handleSnapError(err, 'shopConfig/main', OperationType.GET)
       )
     );
 
     unsubs.push(
       onSnapshot(
-        query(collection(db, 'products'), limit(500)),
+        query(collection(db, 'products'), limit(1500)),
         (snap) => {
           const list: Product[] = snap.docs
             .map((d) => {
@@ -284,6 +349,7 @@ export default function App() {
             .sort((a, b) => a.name.localeCompare(b.name, 'ar'));
           setState((prev) => ({ ...prev, products: list }));
           setCloudStatus('متزامن سحابياً');
+          setLastSyncAt(Date.now());
         },
         (err) => handleSnapError(err, 'products')
       )
@@ -291,7 +357,7 @@ export default function App() {
 
     unsubs.push(
       onSnapshot(
-        query(collection(db, 'repairs'), limit(300)),
+        query(collection(db, 'repairs'), orderBy('createdAtMs', 'desc'), limit(200)),
         (snap) => {
           const list: RepairOrder[] = snap.docs
             .map((d) => {
@@ -324,6 +390,7 @@ export default function App() {
             })
             .sort((a, b) => b.createdAt - a.createdAt);
           setState((prev) => ({ ...prev, repairs: list }));
+          setLedgerLoaded((prev) => (prev.repairs ? prev : { ...prev, repairs: true }));
         },
         (err) => handleSnapError(err, 'repairs')
       )
@@ -331,7 +398,7 @@ export default function App() {
 
     unsubs.push(
       onSnapshot(
-        query(collection(db, 'invoices'), limit(300)),
+        query(collection(db, 'invoices'), orderBy('createdAtMs', 'desc'), limit(200)),
         (snap) => {
           const list: Invoice[] = snap.docs
             .map((d) => {
@@ -360,6 +427,7 @@ export default function App() {
             })
             .sort((a, b) => b.createdAt - a.createdAt);
           setState((prev) => ({ ...prev, invoices: list }));
+          setLedgerLoaded((prev) => (prev.invoices ? prev : { ...prev, invoices: true }));
         },
         (err) => handleSnapError(err, 'invoices')
       )
@@ -367,7 +435,7 @@ export default function App() {
 
     unsubs.push(
       onSnapshot(
-        query(collection(db, 'expenses'), limit(300)),
+        query(collection(db, 'expenses'), orderBy('createdAtMs', 'desc'), limit(150)),
         (snap) => {
           const list: Expense[] = snap.docs
             .map((d) => {
@@ -383,6 +451,7 @@ export default function App() {
             })
             .sort((a, b) => b.createdAt - a.createdAt);
           setState((prev) => ({ ...prev, expenses: list }));
+          setLedgerLoaded((prev) => (prev.expenses ? prev : { ...prev, expenses: true }));
         },
         (err) => handleSnapError(err, 'expenses')
       )
@@ -390,7 +459,7 @@ export default function App() {
 
     unsubs.push(
       onSnapshot(
-        query(collection(db, 'debts'), limit(300)),
+        query(collection(db, 'debts'), orderBy('createdAtMs', 'desc'), limit(200)),
         (snap) => {
           const list: Debt[] = snap.docs
             .map((d) => {
@@ -411,6 +480,7 @@ export default function App() {
             })
             .sort((a, b) => b.createdAt - a.createdAt);
           setState((prev) => ({ ...prev, debts: list }));
+          setLedgerLoaded((prev) => (prev.debts ? prev : { ...prev, debts: true }));
         },
         (err) => handleSnapError(err, 'debts')
       )
@@ -418,69 +488,45 @@ export default function App() {
 
     unsubs.push(
       onSnapshot(
-        query(collection(db, 'shifts'), limit(50)),
+        query(collection(db, 'shifts'), orderBy('openedAtMs', 'desc'), limit(15)),
         (snap) => {
           const list: ShiftRecord[] = snap.docs
             .map((d) => d.data() as ShiftRecord)
             .sort((a, b) => (b.openedAtMs || 0) - (a.openedAtMs || 0));
           setShifts(list);
+          setShiftsLoaded(true);
         },
         (err) => handleSnapError(err, 'shifts')
       )
     );
 
-    if (staff.role === 'admin') {
-      unsubs.push(
-        onSnapshot(
-          query(collection(db, 'users'), limit(100)),
-          (snap) => {
-            setStaffUsers(snap.docs.map((d) => d.data() as StaffUser));
-          },
-          (err) => handleSnapError(err, 'users')
-        )
-      );
-
-      unsubs.push(
-        onSnapshot(
-          query(collection(db, 'teamInvites'), limit(100)),
-          (snap) => {
-            setTeamInvites(snap.docs.map((d) => d.data() as TeamInvite));
-          },
-          (err) => handleSnapError(err, 'teamInvites')
-        )
-      );
-
-      unsubs.push(
-        onSnapshot(
-          query(collection(db, 'auditLogs'), limit(200)),
-          (snap) => {
-            const logs: AuditLogEntry[] = snap.docs
-              .map((d) => {
-                const x = d.data();
-                return {
-                  id: x.id || d.id,
-                  actorUid: x.actorUid || '',
-                  actorName: x.actorName || '',
-                  actorRole: (x.actorRole as StaffRole) || 'cashier',
-                  action: x.action || '',
-                  targetId: x.targetId || '',
-                  summary: x.summary || '',
-                  amountUsd: Number(x.amountUsd) || 0,
-                  createdAt: Number(x.createdAtMs) || Date.now(),
-                };
-              })
-              .sort((a, b) => b.createdAt - a.createdAt);
-            setAuditLogs(logs);
-          },
-          (err) => handleSnapError(err, 'auditLogs')
-        )
-      );
-    }
-
     return () => {
+      setShiftsLoaded(false);
+      setLedgerLoaded({ invoices: false, expenses: false, debts: false, repairs: false });
       unsubs.forEach((u) => u());
     };
-  }, [staff]);
+  }, [staff?.uid, staff?.active]);
+
+  const refreshTeamAndAudit = useCallback(async () => {
+    if (!staff || !staff.active || staff.role !== 'admin') return;
+    setLoadingTeamAudit(true);
+    try {
+      const { users, invites, auditLogs: logs } = await fetchAdminTeamAndAuditCloud();
+      setStaffUsers(users);
+      setTeamInvites(invites);
+      setAuditLogs(logs);
+    } catch (err) {
+      reportError(err, 'تعذر تحميل قائمة الفريق وسجل العمليات.');
+    } finally {
+      setLoadingTeamAudit(false);
+    }
+  }, [staff, reportError]);
+
+  useEffect(() => {
+    if (staff?.active && staff.role === 'admin' && activeTab === 'team') {
+      void refreshTeamAndAudit();
+    }
+  }, [staff?.uid, staff?.active, staff?.role, activeTab, refreshTeamAndAudit]);
 
   // Keep local mirror synced for instant backup/offline fallback
   useEffect(() => {
@@ -489,7 +535,210 @@ export default function App() {
     }
   }, [state, staff]);
 
-  // Global keyboard shortcuts (F2 = focus barcode, F4 = toggle privacy)
+  const activeShift = shifts.find((s) => s.status === 'open') || null;
+  const allLedgerLoaded =
+    shiftsLoaded &&
+    ledgerLoaded.invoices &&
+    ledgerLoaded.expenses &&
+    ledgerLoaded.debts &&
+    ledgerLoaded.repairs;
+
+  const pushAdminUndo = useCallback((entry: AdminUndoEntry) => {
+    setAdminHistory((prev) => [...prev.slice(-24), entry]);
+    setAdminFuture([]);
+  }, []);
+
+  const commitCartChange = useCallback(
+    (nextCart: CartItem[]) => {
+      setCartHistory((h) => [...h.slice(-29), cart]);
+      setCartFuture([]);
+      setCart(nextCart);
+    },
+    [cart]
+  );
+
+  const handleOpenShift = useCallback(
+    async (openingCashUsd: number) => {
+      if (!staff || staff.role === 'technician') return;
+      try {
+        await openShiftCloud(openingCashUsd, staff);
+        setShiftModalState({ open: false, mode: 'open' });
+        playAccountingSound('payment_ok');
+        notify('تم فتح وردية الصندوق بنجاح — يمكنك البدء بالعمل الآن');
+      } catch (err) {
+        reportError(err, 'تعذر فتح الوردية.');
+      }
+    },
+    [staff, notify, reportError]
+  );
+
+  const handleConfirmCloseShift = useCallback(
+    async (params: {
+      shift: ShiftRecord;
+      closingCashUsd: number;
+      expectedCashUsd: number;
+      notes: string;
+      printZReport: boolean;
+      logoutAfter: boolean;
+    }) => {
+      if (!staff || staff.role === 'technician') return;
+      const { shift, closingCashUsd, expectedCashUsd, notes, printZReport, logoutAfter } = params;
+      try {
+        await closeShiftCloud({ shift, closingCashUsd, expectedCashUsd, notes, staff });
+        setShiftModalState({ open: false, mode: 'close' });
+        if (printZReport) {
+          const z = getDailyStats(state, toLocalDateStr(shift.openedAtMs || Date.now()));
+          const html = buildZReportHtml(z, state);
+          void triggerPrintWithSize(html, '80mm auto', '66mm');
+        }
+        playAccountingSound('lock');
+        notify(
+          logoutAfter
+            ? 'تم إغلاق الوردية وحفظ جميع الحركات — جاري تسجيل الخروج...'
+            : 'تم إغلاق الوردية وحفظ جميع الحركات بنجاح'
+        );
+        if (logoutAfter) {
+          setLocked(false);
+          setCart([]);
+          setCartHistory([]);
+          setCartFuture([]);
+          setAdminHistory([]);
+          setAdminFuture([]);
+          await signOut(auth);
+        }
+      } catch (err) {
+        reportError(err, 'تعذر إغلاق الوردية.');
+      }
+    },
+    [staff, state, notify, reportError]
+  );
+
+  // Auto-close shift after midnight (12:00 AM) with full movement calculation & logout
+  useEffect(() => {
+    if (!staff || !staff.active || staff.role === 'technician') return;
+    if (!allLedgerLoaded || !activeShift) return;
+
+    const checkMidnightAutoClose = async () => {
+      if (!activeShift || autoClosingShiftIdRef.current === activeShift.id) return;
+      const shiftDateStr = toLocalDateStr(activeShift.openedAtMs || Date.now());
+      const todayStr = toLocalDateStr(Date.now());
+      if (shiftDateStr === todayStr) return;
+
+      autoClosingShiftIdRef.current = activeShift.id;
+      const dayStats = getDailyStats(state, shiftDateStr);
+      const expectedCashUsd = Math.max(0, activeShift.openingCashUsd + dayStats.netDrawerCash);
+      try {
+        await closeShiftCloud({
+          shift: activeShift,
+          closingCashUsd: expectedCashUsd,
+          expectedCashUsd,
+          notes: 'إغلاق تلقائي بعد الساعة 12:00 ليلاً — تم حفظ جميع الحركات',
+          staff,
+        });
+        playAccountingSound('lock');
+        notify('تم تجاوز الساعة 12:00 ليلاً — تم إغلاق الوردية تلقائياً وحفظ الحركات وتسجيل الخروج', 'warn');
+        setShiftModalState({ open: false, mode: 'close' });
+        setLocked(false);
+        setCart([]);
+        setCartHistory([]);
+        setCartFuture([]);
+        setAdminHistory([]);
+        setAdminFuture([]);
+        window.setTimeout(() => {
+          void signOut(auth);
+        }, 900);
+      } catch (err) {
+        autoClosingShiftIdRef.current = null;
+        reportError(err, 'تعذر الإغلاق التلقائي للوردية بعد منتصف الليل.');
+      }
+    };
+
+    void checkMidnightAutoClose();
+    const timer = window.setInterval(() => {
+      void checkMidnightAutoClose();
+    }, 30000);
+    return () => window.clearInterval(timer);
+  }, [staff, allLedgerLoaded, activeShift, state, notify, reportError]);
+
+  const isAdmin = staff?.role === 'admin';
+  const canUndoCart = activeTab === 'pos' && cartHistory.length > 0;
+  const canUndoAdmin = Boolean(isAdmin && adminHistory.length > 0);
+  const canUndo = canUndoCart || canUndoAdmin;
+  const undoLabel = canUndoCart
+    ? 'تعديل السلة'
+    : canUndoAdmin
+    ? adminHistory[adminHistory.length - 1].label
+    : '';
+
+  const canRedoCart = activeTab === 'pos' && cartFuture.length > 0;
+  const canRedoAdmin = Boolean(isAdmin && adminFuture.length > 0);
+  const canRedo = canRedoCart || canRedoAdmin;
+  const redoLabel = canRedoCart
+    ? 'تعديل السلة'
+    : canRedoAdmin
+    ? adminFuture[adminFuture.length - 1].label
+    : '';
+
+  const handleUndo = useCallback(async () => {
+    if (!staff || !staff.active || locked || undoBusyRef.current) return;
+    if (activeTab === 'pos' && cartHistory.length > 0) {
+      const prevCart = cartHistory[cartHistory.length - 1];
+      setCartHistory((h) => h.slice(0, -1));
+      setCartFuture((f) => [...f.slice(-29), cart]);
+      setCart(prevCart);
+      playAccountingSound('return_void');
+      notify('تم التراجع عن آخر تعديل في السلة (Ctrl+Z)');
+      return;
+    }
+    if (staff.role === 'admin' && adminHistory.length > 0) {
+      const entry = adminHistory[adminHistory.length - 1];
+      undoBusyRef.current = true;
+      try {
+        await entry.undo();
+        setAdminHistory((h) => h.slice(0, -1));
+        if (entry.redo) {
+          setAdminFuture((f) => [...f.slice(-24), entry]);
+        }
+        playAccountingSound('return_void');
+        notify(`تم التراجع: ${entry.label}`);
+      } catch (err) {
+        reportError(err, `تعذر التراجع عن: ${entry.label}`);
+      } finally {
+        undoBusyRef.current = false;
+      }
+    }
+  }, [staff, locked, activeTab, cartHistory, cart, adminHistory, notify, reportError]);
+
+  const handleRedo = useCallback(async () => {
+    if (!staff || !staff.active || locked || undoBusyRef.current) return;
+    if (activeTab === 'pos' && cartFuture.length > 0) {
+      const nextCart = cartFuture[cartFuture.length - 1];
+      setCartFuture((f) => f.slice(0, -1));
+      setCartHistory((h) => [...h.slice(-29), cart]);
+      setCart(nextCart);
+      playAccountingSound('cart_add');
+      notify('تمت إعادة تعديل السلة (Ctrl+Y)');
+      return;
+    }
+    if (staff.role === 'admin' && adminFuture.length > 0) {
+      const entry = adminFuture[adminFuture.length - 1];
+      if (!entry.redo) return;
+      undoBusyRef.current = true;
+      try {
+        await entry.redo();
+        setAdminFuture((f) => f.slice(0, -1));
+        setAdminHistory((h) => [...h.slice(-24), entry]);
+        playAccountingSound('payment_ok');
+        notify(`تمت الإعادة: ${entry.label}`);
+      } catch (err) {
+        reportError(err, `تعذر إعادة: ${entry.label}`);
+      } finally {
+        undoBusyRef.current = false;
+      }
+    }
+  }, [staff, locked, activeTab, cartFuture, cart, adminFuture, notify, reportError]);
+
+  // Global keyboard shortcuts (F2 = focus barcode, F4 = toggle privacy, F9 = checkout, Ctrl+Z / Ctrl+Y = Undo / Redo)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (!staff || !staff.active || locked) return;
@@ -497,17 +746,122 @@ export default function App() {
         e.preventDefault();
         barcodeInputRef.current?.focus();
         barcodeInputRef.current?.select();
-      } else if (e.key === 'F4') {
+        return;
+      }
+      if (e.key === 'F4') {
         e.preventDefault();
         setState((prev) => ({
           ...prev,
           settings: { ...prev.settings, privacy: !prev.settings.privacy },
         }));
+        return;
+      }
+      if (e.key === 'F9' && activeTab === 'pos') {
+        e.preventDefault();
+        document.getElementById('posCheckoutBtn')?.click();
+        return;
+      }
+
+      if (e.ctrlKey || e.metaKey) {
+        const target = e.target as HTMLElement | null;
+        const tag = target?.tagName;
+        const isTextInput =
+          tag === 'INPUT' ||
+          tag === 'TEXTAREA' ||
+          tag === 'SELECT' ||
+          Boolean(target?.isContentEditable);
+        if (isTextInput) return;
+
+        if (e.code === 'KeyZ' && !e.shiftKey) {
+          if (canUndo) {
+            e.preventDefault();
+            void handleUndo();
+          }
+        } else if (e.code === 'KeyY' || (e.code === 'KeyZ' && e.shiftKey)) {
+          if (canRedo) {
+            e.preventDefault();
+            void handleRedo();
+          }
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [staff, locked]);
+  }, [staff, locked, activeTab, canUndo, canRedo, handleUndo, handleRedo]);
+
+  const translateFirebaseAuthError = (err: unknown): string => {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (msg.includes('operation-not-allowed')) {
+      return 'يرجى تفعيل خيار Email/Password داخل Firebase Console (Authentication → Sign-in method) أولاً.';
+    }
+    if (
+      msg.includes('invalid-credential') ||
+      msg.includes('wrong-password') ||
+      msg.includes('user-not-found')
+    ) {
+      return 'اسم المستخدم أو كلمة المرور غير صحيحة.';
+    }
+    if (msg.includes('email-already-in-use')) {
+      return 'اسم المستخدم مسجل مسبقاً، اختر اسماً آخر.';
+    }
+    if (msg.includes('too-many-requests')) {
+      return 'تم حظر المحاولات مؤقتاً لكثرة الإدخال الخاطئ. انتظر دقيقة وحاول مجدداً.';
+    }
+    if (msg.includes('network-request-failed')) {
+      return 'تحقق من اتصال الإنترنت ثم أعد المحاولة.';
+    }
+    if (err instanceof Error && err.message && !err.message.includes('Firebase:')) {
+      return err.message;
+    }
+    return 'تعذّر إتمام تسجيل الدخول. تأكد من البيانات أو تفعيل Email/Password في Firebase.';
+  };
+
+  const handleUsernameLogin = async (username: string, password: string) => {
+    setAuthError('');
+    try {
+      await loginWithUsernamePassword(username, password);
+    } catch (err) {
+      const friendly = translateFirebaseAuthError(err);
+      setAuthError(friendly);
+      throw new Error(friendly);
+    }
+  };
+
+  const handleClaimInitialAdmin = async (params: {
+    displayName: string;
+    username: string;
+    password: string;
+  }) => {
+    setAuthError('');
+    try {
+      await registerInitialAdminCloud(params);
+      setBootstrapOpen(false);
+    } catch (err) {
+      const friendly = translateFirebaseAuthError(err);
+      setAuthError(friendly);
+      throw new Error(friendly);
+    }
+  };
+
+  const handleVerifyCloudSync = async () => {
+    setCheckingSync(true);
+    try {
+      const report = await verifyLiveCloudSync();
+      setSyncReport(report);
+      if (report.ok) {
+        setLastSyncAt(report.checkedAt);
+        setCloudStatus('متزامن سحابياً');
+        playAccountingSound('payment_ok');
+        notify(`تم التحقق من السحابة بنجاح (${report.latencyMs}ms)`);
+      } else {
+        setCloudStatus('تعذّر الاتصال');
+        playAccountingSound('scan_error');
+        notify('تعذّر التحقق من السحابة حالياً', 'warn');
+      }
+    } finally {
+      setCheckingSync(false);
+    }
+  };
 
   const handleGoogleLogin = async () => {
     setAuthError('');
@@ -518,7 +872,7 @@ export default function App() {
     } catch (err) {
       const msg = err instanceof Error ? err.message : '';
       if (msg.includes('popup-closed-by-user')) return;
-      setAuthError('تعذّر إتمام تسجيل الدخول عبر Google. تأكد من السماح بالنوافذ المنبثقة.');
+      setAuthError('تعذّر إتمام تسجيل الدخول عبر Google. تأكد من السماح بالنوافذ المنبثقة وإضافة الدومين في Firebase.');
     }
   };
 
@@ -526,6 +880,11 @@ export default function App() {
     playAccountingSound('lock');
     setLocked(false);
     setCart([]);
+    setCartHistory([]);
+    setCartFuture([]);
+    setAdminHistory([]);
+    setAdminFuture([]);
+    setShiftModalState({ open: false, mode: 'open' });
     await signOut(auth);
   };
 
@@ -544,38 +903,30 @@ export default function App() {
       const prod = state.products.find((p) => p.id === prodId);
       if (!prod || prod.stock <= 0) return;
 
-      let addedOk = true;
-      setCart((prev) => {
-        const existing = prev.find((c) => c.id === prodId);
-        if (existing) {
-          if (existing.qty >= prod.stock) {
-            addedOk = false;
-            return prev;
-          }
-          return prev.map((c) => (c.id === prodId ? { ...c, qty: c.qty + 1 } : c));
-        }
-        return [
-          ...prev,
-          {
-            id: prod.id,
-            name: prod.name,
-            price: prod.price,
-            cost: prod.cost,
-            qty: 1,
-            isService: false,
-            serial: '',
-          },
-        ];
-      });
-
-      if (!addedOk) {
+      const existing = cart.find((c) => c.id === prodId);
+      if (existing && existing.qty >= prod.stock) {
         notify('الكمية المطلوبة تتجاوز المتوفر في المستودع.', 'warn');
         playAccountingSound('scan_error');
-      } else {
-        playAccountingSound('cart_add');
+        return;
       }
+      const nextCart = existing
+        ? cart.map((c) => (c.id === prodId ? { ...c, qty: c.qty + 1 } : c))
+        : [
+            ...cart,
+            {
+              id: prod.id,
+              name: prod.name,
+              price: prod.price,
+              cost: prod.cost,
+              qty: 1,
+              isService: false,
+              serial: '',
+            },
+          ];
+      commitCartChange(nextCart);
+      playAccountingSound('cart_add');
     },
-    [state.products, staff, notify]
+    [state.products, staff, cart, commitCartChange, notify]
   );
 
   const handleBarcodeScan = useCallback(
@@ -627,43 +978,40 @@ export default function App() {
 
   const handleAddQuickService = (name: string, price: number) => {
     const srvId = `SRV-${name}`;
-    setCart((prev) => {
-      const existing = prev.find((c) => c.id === srvId);
-      if (existing) {
-        return prev.map((c) => (c.id === srvId ? { ...c, qty: c.qty + 1 } : c));
-      }
-      return [...prev, { id: srvId, name, price, cost: 0, qty: 1, isService: true, serial: '' }];
-    });
+    const existing = cart.find((c) => c.id === srvId);
+    const nextCart = existing
+      ? cart.map((c) => (c.id === srvId ? { ...c, qty: c.qty + 1 } : c))
+      : [...cart, { id: srvId, name, price, cost: 0, qty: 1, isService: true, serial: '' }];
+    commitCartChange(nextCart);
     playAccountingSound('cart_add');
   };
 
   const handleUpdateCartQty = (idx: number, delta: number) => {
-    setCart((prev) => {
-      const item = prev[idx];
-      if (!item) return prev;
-      const nextQty = item.qty + delta;
-      if (nextQty <= 0) {
-        return prev.filter((_, i) => i !== idx);
+    const item = cart[idx];
+    if (!item) return;
+    const nextQty = item.qty + delta;
+    if (nextQty <= 0) {
+      commitCartChange(cart.filter((_, i) => i !== idx));
+      return;
+    }
+    if (!item.isService) {
+      const prod = state.products.find((p) => p.id === item.id);
+      if (prod && nextQty > prod.stock) {
+        notify('الكمية المطلوبة تتجاوز المتوفر في المستودع.', 'warn');
+        playAccountingSound('scan_error');
+        return;
       }
-      if (!item.isService) {
-        const prod = state.products.find((p) => p.id === item.id);
-        if (prod && nextQty > prod.stock) {
-          notify('الكمية المطلوبة تتجاوز المتوفر في المستودع.', 'warn');
-          playAccountingSound('scan_error');
-          return prev;
-        }
-      }
-      return prev.map((c, i) => (i === idx ? { ...c, qty: nextQty } : c));
-    });
+    }
+    commitCartChange(cart.map((c, i) => (i === idx ? { ...c, qty: nextQty } : c)));
   };
 
   const handleUpdateCartPrice = (idx: number, newUnitPriceUsd: number) => {
     if (staff?.role !== 'admin') return;
-    setCart((prev) => prev.map((c, i) => (i === idx ? { ...c, price: newUnitPriceUsd } : c)));
+    commitCartChange(cart.map((c, i) => (i === idx ? { ...c, price: newUnitPriceUsd } : c)));
   };
 
   const handleUpdateCartSerial = (idx: number, serial: string) => {
-    setCart((prev) => prev.map((c, i) => (i === idx ? { ...c, serial: serial.trim() } : c)));
+    commitCartChange(cart.map((c, i) => (i === idx ? { ...c, serial: serial.trim() } : c)));
   };
 
   const printThermalInvoice = useCallback(
@@ -685,6 +1033,12 @@ export default function App() {
     currencyMode: InvoiceCurrencyMode;
   }) => {
     if (!staff || staff.role === 'technician') return;
+    if (!activeShift) {
+      setShiftModalState({ open: true, mode: 'open' });
+      notify('يرجى فتح وردية الصندوق أولاً قبل إصدار الفاتورة.', 'warn');
+      playAccountingSound('scan_error');
+      return;
+    }
     if (cart.length === 0) {
       notify('يرجى إضافة صنف واحد على الأقل للفاتورة.', 'warn');
       playAccountingSound('scan_error');
@@ -756,8 +1110,28 @@ export default function App() {
       });
       playAccountingSound('invoice_issued');
       setCart([]);
+      setCartHistory([]);
+      setCartFuture([]);
       setActiveInvoice(newInv);
       notify(`تم إصدار الفاتورة ${invId} بنجاح`);
+
+      if (staff.role === 'admin') {
+        const snapshotProducts = state.products;
+        const snapshotDebts = debtObj ? [...state.debts, debtObj] : state.debts;
+        pushAdminUndo({
+          label: `إصدار فاتورة ${invId}`,
+          undo: async () => {
+            await returnInvoiceCloud({
+              invoice: newInv,
+              reason: 'تراجع سريع من المدير (Ctrl+Z)',
+              products: snapshotProducts,
+              debts: snapshotDebts,
+              staff,
+            });
+          },
+          redo: null,
+        });
+      }
 
       if (state.settings.autoPrint) {
         setTimeout(() => {
@@ -776,6 +1150,13 @@ export default function App() {
     currencyMode: InvoiceCurrencyMode;
   }) => {
     if (!staff || staff.role === 'technician') return;
+    if (!activeShift) {
+      setBillingRepair(null);
+      setShiftModalState({ open: true, mode: 'open' });
+      notify('يرجى فتح وردية الصندوق أولاً قبل تسليم وفوترة الصيانة.', 'warn');
+      playAccountingSound('scan_error');
+      return;
+    }
     const { repair, payment, warrantyDays, currencyMode } = params;
     if (isRepairAlreadyBilled(repair, state.invoices)) {
       notify('تم إصدار فاتورة لهذا الجهاز مسبقاً!', 'warn');
@@ -907,6 +1288,30 @@ export default function App() {
           staff,
           actionSummary: `تعديل بطاقة صيانة ${prevRepair.id} (${nextRepair.device})`,
         });
+        if (staff.role === 'admin') {
+          const snapProducts = state.products;
+          pushAdminUndo({
+            label: `تعديل صيانة ${prevRepair.id}`,
+            undo: async () => {
+              await updateRepairCloud({
+                prevRepair: nextRepair,
+                nextRepair: prevRepair,
+                products: snapProducts,
+                staff,
+                actionSummary: `تراجع عن تعديل صيانة ${prevRepair.id}`,
+              });
+            },
+            redo: async () => {
+              await updateRepairCloud({
+                prevRepair,
+                nextRepair,
+                products: snapProducts,
+                staff,
+                actionSummary: `إعادة تعديل صيانة ${prevRepair.id}`,
+              });
+            },
+          });
+        }
         playAccountingSound('payment_ok');
         notify(`تم تحديث بيانات الصيانة ${prevRepair.id}`);
       } catch (err) {
@@ -962,14 +1367,39 @@ export default function App() {
   const handleUpdateRepairStatus = async (rep: RepairOrder, nextStatus: RepairStatus) => {
     if (!staff) return;
     if (rep.status === nextStatus) return;
+    const nextRepair: RepairOrder = { ...rep, status: nextStatus };
     try {
       await updateRepairCloud({
         prevRepair: rep,
-        nextRepair: { ...rep, status: nextStatus },
+        nextRepair,
         products: state.products,
         staff,
         actionSummary: `تغيير حالة الصيانة ${rep.id} إلى "${nextStatus}"`,
       });
+      if (staff.role === 'admin') {
+        const snapProducts = state.products;
+        pushAdminUndo({
+          label: `حالة صيانة ${rep.id} → ${nextStatus}`,
+          undo: async () => {
+            await updateRepairCloud({
+              prevRepair: nextRepair,
+              nextRepair: rep,
+              products: snapProducts,
+              staff,
+              actionSummary: `تراجع عن تغيير حالة الصيانة ${rep.id}`,
+            });
+          },
+          redo: async () => {
+            await updateRepairCloud({
+              prevRepair: rep,
+              nextRepair,
+              products: snapProducts,
+              staff,
+              actionSummary: `إعادة تغيير حالة الصيانة ${rep.id}`,
+            });
+          },
+        });
+      }
       if (nextStatus === 'جاهز للتسليم') {
         playAccountingSound('repair_ready');
       } else {
@@ -983,13 +1413,36 @@ export default function App() {
 
   const handleCancelRepair = async (rep: RepairOrder) => {
     if (!staff || staff.role !== 'admin') return;
+    const cancelledRepair: RepairOrder = { ...rep, status: 'ملغي' };
     try {
       await updateRepairCloud({
         prevRepair: rep,
-        nextRepair: { ...rep, status: 'ملغي' },
+        nextRepair: cancelledRepair,
         products: state.products,
         staff,
         actionSummary: `إلغاء أمر الصيانة ${rep.id}${rep.partId ? ' وإرجاع القطعة للمستودع' : ''}`,
+      });
+      const snapProducts = state.products;
+      pushAdminUndo({
+        label: `إلغاء صيانة ${rep.id}`,
+        undo: async () => {
+          await updateRepairCloud({
+            prevRepair: cancelledRepair,
+            nextRepair: rep,
+            products: snapProducts,
+            staff,
+            actionSummary: `تراجع عن إلغاء الصيانة ${rep.id}`,
+          });
+        },
+        redo: async () => {
+          await updateRepairCloud({
+            prevRepair: rep,
+            nextRepair: cancelledRepair,
+            products: snapProducts,
+            staff,
+            actionSummary: `إعادة إلغاء الصيانة ${rep.id}`,
+          });
+        },
       });
       playAccountingSound('return_void');
       notify(`تم إلغاء الصيانة ${rep.id}`);
@@ -1009,6 +1462,7 @@ export default function App() {
   }) => {
     if (!staff || staff.role !== 'admin') return;
     const isNew = !data.id;
+    const prevProd = data.id ? state.products.find((p) => p.id === data.id) || null : null;
     const prodObj: Product = {
       id: data.id || `P${Date.now()}`,
       barcode: data.barcode,
@@ -1020,6 +1474,19 @@ export default function App() {
     };
     try {
       await upsertProductCloud(prodObj, isNew, staff);
+      pushAdminUndo({
+        label: isNew ? `إضافة صنف ${prodObj.name}` : `تعديل صنف ${prodObj.name}`,
+        undo: async () => {
+          if (isNew || !prevProd) {
+            await deleteProductCloud(prodObj, staff);
+          } else {
+            await upsertProductCloud(prevProd, false, staff);
+          }
+        },
+        redo: async () => {
+          await upsertProductCloud(prodObj, isNew, staff);
+        },
+      });
       playAccountingSound('payment_ok');
       notify('تم حفظ بيانات الصنف في المستودع');
     } catch (err) {
@@ -1101,10 +1568,13 @@ export default function App() {
     return (
       <AuthGate
         loading={authLoading}
+        bootstrapOpen={bootstrapOpen}
         firebaseEmail={firebaseEmail}
         staff={staff}
         locked={locked}
         authError={authError}
+        onUsernameLogin={handleUsernameLogin}
+        onClaimInitialAdmin={handleClaimInitialAdmin}
         onGoogleLogin={handleGoogleLogin}
         onLogout={handleLogout}
         onUnlock={() => {
@@ -1121,6 +1591,12 @@ export default function App() {
     ? 'repairs'
     : 'pos';
 
+  const cashierBlockingShift = staff.role === 'cashier' && shiftsLoaded && !activeShift;
+  const todayStatsForShift = getDailyStats(
+    state,
+    toLocalDateStr(activeShift?.openedAtMs || Date.now())
+  );
+
   return (
     <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900">
       <Header
@@ -1130,20 +1606,58 @@ export default function App() {
         onSelectTab={setActiveTab}
         barcodeInputRef={barcodeInputRef}
         onBarcodeScan={handleBarcodeScan}
-        onExchangeRateChange={(rate) => {
+        onExchangeRateChange={async (rate) => {
+          if (rate === state.settings.exchangeRate) return;
           const next = { ...state.settings, exchangeRate: rate };
           setState((prev) => ({ ...prev, settings: next }));
-          handleSaveShopSettings(next, state.receiptCfg, 'تم تحديث سعر الصرف');
+          try {
+            await updateShopPreferencesCloud({
+              patch: { exchangeRate: rate },
+              fallbackSettings: next,
+              fallbackReceiptCfg: state.receiptCfg,
+              staff,
+              auditSummary: `تحديث سعر الصرف (1$ = ${rate} ل.س)`,
+            });
+            playAccountingSound('payment_ok');
+            notify('تم تحديث سعر الصرف');
+          } catch (err) {
+            reportError(err, 'تعذر تحديث سعر الصرف.');
+          }
         }}
-        onPrimaryCurrencyChange={(currency: CurrencyCode) => {
+        onPrimaryCurrencyChange={async (currency: CurrencyCode) => {
+          if (currency === state.settings.primaryCurrency) return;
           const next = { ...state.settings, primaryCurrency: currency };
           setState((prev) => ({ ...prev, settings: next }));
-          handleSaveShopSettings(next, state.receiptCfg, 'تم تغيير العملة الأساسية');
+          try {
+            await updateShopPreferencesCloud({
+              patch: { primaryCurrency: currency },
+              fallbackSettings: next,
+              fallbackReceiptCfg: state.receiptCfg,
+              staff,
+              auditSummary: `تغيير العملة الأساسية إلى ${currency}`,
+            });
+            playAccountingSound('payment_ok');
+            notify('تم تغيير العملة الأساسية');
+          } catch (err) {
+            reportError(err, 'تعذر تغيير العملة الأساسية.');
+          }
         }}
-        onAutoPrintToggle={(checked) => {
+        onAutoPrintToggle={async (checked) => {
+          if (checked === state.settings.autoPrint) return;
           const next = { ...state.settings, autoPrint: checked };
           setState((prev) => ({ ...prev, settings: next }));
-          handleSaveShopSettings(next, state.receiptCfg, 'تم تحديث خيار الطباعة التلقائية');
+          try {
+            await updateShopPreferencesCloud({
+              patch: { autoPrint: checked },
+              fallbackSettings: next,
+              fallbackReceiptCfg: state.receiptCfg,
+              staff,
+            });
+            playAccountingSound('payment_ok');
+            notify('تم تحديث خيار الطباعة التلقائية');
+          } catch (err) {
+            reportError(err, 'تعذر تحديث خيار الطباعة التلقائية.');
+          }
         }}
         onTogglePrivacy={() =>
           setState((prev) => ({
@@ -1157,7 +1671,29 @@ export default function App() {
           playAccountingSound('lock');
           setLocked(true);
         }}
+        activeShift={activeShift}
+        onOpenShiftClick={() => setShiftModalState({ open: true, mode: 'open' })}
+        onCloseShiftClick={() => setShiftModalState({ open: true, mode: 'close' })}
+        canUndo={canUndo}
+        canRedo={canRedo}
+        undoLabel={undoLabel}
+        redoLabel={redoLabel}
+        onUndo={() => void handleUndo()}
+        onRedo={() => void handleRedo()}
         cloudStatus={cloudStatus}
+        lastSyncAt={lastSyncAt}
+        onOpenCloudDiagnostics={() => {
+          if (staff.role === 'admin') {
+            setActiveTab('settings');
+            handleVerifyCloudSync();
+          } else {
+            notify(
+              lastSyncAt
+                ? `متصل ومتزامن سحابياً — آخر تحديث ${new Date(lastSyncAt).toLocaleTimeString('ar-SY')}`
+                : 'متصل ومتزامن سحابياً'
+            );
+          }
+        }}
         unknownBarcode={unknownBarcode}
         onDismissUnknownBarcode={() => setUnknownBarcode('')}
         onRegisterUnknownBarcode={() => {
@@ -1182,6 +1718,21 @@ export default function App() {
       )}
 
       <main className="flex-1 max-w-[1440px] w-full mx-auto p-4">
+        {shiftsLoaded && !activeShift && staff.role === 'admin' && allowedTab === 'pos' && (
+          <div className="mb-3 bg-amber-50 border border-amber-300 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="font-bold text-amber-950">
+              الوردية مغلقة حالياً — يجب فتح وردية الصندوق أولاً قبل إصدار فواتير البيع.
+            </div>
+            <button
+              type="button"
+              onClick={() => setShiftModalState({ open: true, mode: 'open' })}
+              className="px-4 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold cursor-pointer"
+            >
+              فتح وردية الصندوق الآن
+            </button>
+          </div>
+        )}
+
         {allowedTab === 'pos' && (
           <PosView
             state={state}
@@ -1193,7 +1744,7 @@ export default function App() {
             onUpdateCartQty={handleUpdateCartQty}
             onUpdateCartPrice={handleUpdateCartPrice}
             onUpdateCartSerial={handleUpdateCartSerial}
-            onClearCart={() => setCart([])}
+            onClearCart={() => commitCartChange([])}
             onNotify={notify}
             onCheckout={handleCheckout}
           />
@@ -1211,6 +1762,9 @@ export default function App() {
             onEditRepair={(rep) => setRepairModalState({ open: true, editing: rep })}
             onUpdateStatus={handleUpdateRepairStatus}
             onCancelRepair={handleCancelRepair}
+            onDeleteRepair={(rep) => {
+              if (staff.role === 'admin') setDeleteRepairTarget(rep);
+            }}
             onBillRepair={(rep) => setBillingRepair(rep)}
             onPrintTicket={(rep) => {
               const html = buildRepairTicketHtml(rep, state);
@@ -1261,6 +1815,12 @@ export default function App() {
             shifts={shifts}
             userRole={staff.role}
             onAddExpense={async (title, amount) => {
+              if (!activeShift) {
+                setShiftModalState({ open: true, mode: 'open' });
+                notify('يرجى فتح وردية الصندوق أولاً قبل تسجيل أي مصروف.', 'warn');
+                playAccountingSound('scan_error');
+                return;
+              }
               const exp: Expense = {
                 id: `E${Date.now()}`,
                 title,
@@ -1271,36 +1831,79 @@ export default function App() {
               };
               try {
                 await addExpenseCloud(exp, staff);
+                if (staff.role === 'admin') {
+                  pushAdminUndo({
+                    label: `إضافة مصروف: ${title}`,
+                    undo: async () => {
+                      await deleteExpenseCloud(exp, staff);
+                    },
+                    redo: async () => {
+                      await addExpenseCloud(exp, staff);
+                    },
+                  });
+                }
                 playAccountingSound('expense_added');
                 notify('تم تسجيل المصروف');
               } catch (err) {
                 reportError(err, 'تعذر تسجيل المصروف.');
               }
             }}
-            onOpenDebtPayment={(debt) => setDebtPaymentTarget(debt)}
+            onUpdateExpense={async (exp, nextTitle, nextAmount) => {
+              if (staff.role !== 'admin') return;
+              try {
+                await updateExpenseCloud({
+                  expense: exp,
+                  title: nextTitle,
+                  amount: nextAmount,
+                  admin: staff,
+                });
+                pushAdminUndo({
+                  label: `تعديل مصروف: ${nextTitle}`,
+                  undo: async () => {
+                    await updateExpenseCloud({
+                      expense: exp,
+                      title: exp.title,
+                      amount: exp.amount,
+                      admin: staff,
+                    });
+                  },
+                  redo: async () => {
+                    await updateExpenseCloud({
+                      expense: exp,
+                      title: nextTitle,
+                      amount: nextAmount,
+                      admin: staff,
+                    });
+                  },
+                });
+                playAccountingSound('payment_ok');
+                notify('تم تعديل المصروف بنجاح');
+              } catch (err) {
+                reportError(err, 'تعذر تعديل المصروف.');
+              }
+            }}
+            onDeleteExpense={(exp) => {
+              if (staff.role === 'admin') setDeleteExpenseTarget(exp);
+            }}
+            onDeleteDebt={(debt) => {
+              if (staff.role === 'admin') setDeleteDebtTarget(debt);
+            }}
+            onOpenDebtPayment={(debt) => {
+              if (!activeShift) {
+                setShiftModalState({ open: true, mode: 'open' });
+                notify('يرجى فتح وردية الصندوق أولاً قبل تحصيل أي دفعة.', 'warn');
+                playAccountingSound('scan_error');
+                return;
+              }
+              setDebtPaymentTarget(debt);
+            }}
             onPrintZReport={(dateStr) => {
               const z = getDailyStats(state, dateStr);
               const html = buildZReportHtml(z, state);
               triggerPrintWithSize(html, '80mm auto', '66mm');
             }}
-            onOpenShift={async (openingCashUsd) => {
-              try {
-                await openShiftCloud(openingCashUsd, staff);
-                playAccountingSound('payment_ok');
-                notify('تم فتح وردية الصندوق بنجاح');
-              } catch (err) {
-                reportError(err, 'تعذر فتح الوردية.');
-              }
-            }}
-            onCloseShift={async (shift, closingCashUsd, expectedCashUsd, notes) => {
-              try {
-                await closeShiftCloud({ shift, closingCashUsd, expectedCashUsd, notes, staff });
-                playAccountingSound('payment_ok');
-                notify('تم إغلاق الوردية وتسجيل الجرد');
-              } catch (err) {
-                reportError(err, 'تعذر إغلاق الوردية.');
-              }
-            }}
+            onOpenShift={handleOpenShift}
+            onRequestCloseShift={() => setShiftModalState({ open: true, mode: 'close' })}
           />
         )}
 
@@ -1310,15 +1913,22 @@ export default function App() {
             staffUsers={staffUsers}
             teamInvites={teamInvites}
             auditLogs={auditLogs}
+            loadingTeamAudit={loadingTeamAudit}
+            onRefreshTeamAudit={refreshTeamAndAudit}
             primaryCurrency={state.settings.primaryCurrency}
             exchangeRate={state.settings.exchangeRate}
-            onSaveInvite={async (params) => {
+            onCreateStaffAccount={async (params) => {
               try {
-                await upsertTeamInviteCloud({ ...params, admin: staff });
+                await createStaffUserWithPasswordCloud({ ...params, admin: staff });
                 playAccountingSound('payment_ok');
-                notify(`تم تفعيل دعوة الموظف ${params.displayName}`);
+                notify(`تم إنشاء حساب الموظف ${params.displayName} (@${params.username})`);
+                void refreshTeamAndAudit();
+                return true;
               } catch (err) {
-                reportError(err, 'تعذر حفظ دعوة الموظف.');
+                const friendly = translateFirebaseAuthError(err);
+                notify(friendly, 'warn');
+                playAccountingSound('scan_error');
+                return false;
               }
             }}
             onUpdateStaff={async (user, role, active) => {
@@ -1326,6 +1936,7 @@ export default function App() {
                 await updateStaffUserCloud({ user, role, active, admin: staff });
                 playAccountingSound('payment_ok');
                 notify(`تم تحديث صلاحية ${user.displayName}`);
+                void refreshTeamAndAudit();
               } catch (err) {
                 reportError(err, 'تعذر تحديث صلاحية الموظف.');
               }
@@ -1335,6 +1946,7 @@ export default function App() {
                 await deleteTeamInviteCloud(inviteId, staff);
                 playAccountingSound('return_void');
                 notify('تم حذف الدعوة');
+                void refreshTeamAndAudit();
               } catch (err) {
                 reportError(err, 'تعذر حذف الدعوة.');
               }
@@ -1347,6 +1959,10 @@ export default function App() {
             state={state}
             staff={staff}
             cloudStatus={cloudStatus}
+            lastSyncAt={lastSyncAt}
+            syncReport={syncReport}
+            checkingSync={checkingSync}
+            onVerifyCloudSync={handleVerifyCloudSync}
             onSaveReceiptCfg={(cfg) => {
               setState((prev) => ({ ...prev, receiptCfg: cfg }));
               handleSaveShopSettings(state.settings, cfg, 'تم حفظ إعدادات الفاتورة والطابعة');
@@ -1360,14 +1976,29 @@ export default function App() {
       </main>
 
       {/* Modals */}
+      <ShiftModal
+        open={cashierBlockingShift || shiftModalState.open}
+        mode={cashierBlockingShift ? 'open' : shiftModalState.mode}
+        blocking={cashierBlockingShift}
+        staffName={staff.displayName}
+        activeShift={activeShift}
+        todayStats={todayStatsForShift}
+        primaryCurrency={state.settings.primaryCurrency}
+        exchangeRate={state.settings.exchangeRate}
+        onClose={() => setShiftModalState({ open: false, mode: 'open' })}
+        onLogout={handleLogout}
+        onConfirmOpen={handleOpenShift}
+        onConfirmClose={handleConfirmCloseShift}
+      />
+
       <CustomItemModal
         open={customItemOpen}
         primaryCurrency={state.settings.primaryCurrency}
         exchangeRate={state.settings.exchangeRate}
         onClose={() => setCustomItemOpen(false)}
         onConfirm={(name, price, serial) => {
-          setCart((prev) => [
-            ...prev,
+          commitCartChange([
+            ...cart,
             { id: `SRV-${Date.now()}`, name, price, cost: 0, qty: 1, isService: true, serial },
           ]);
           playAccountingSound('cart_add');
@@ -1454,10 +2085,18 @@ export default function App() {
         exchangeRate={state.settings.exchangeRate}
         onClose={() => setLabelProduct(null)}
         onPrintStickers={({ product, wMm, hMm, copies, showPrice, showShop }) => {
-          if (staff.role === 'admin') {
+          if (
+            staff.role === 'admin' &&
+            (wMm !== state.receiptCfg.stickerW || hMm !== state.receiptCfg.stickerH)
+          ) {
             const nextCfg = { ...state.receiptCfg, stickerW: wMm, stickerH: hMm };
             setState((prev) => ({ ...prev, receiptCfg: nextCfg }));
-            saveShopConfigCloud(state.settings, nextCfg, staff.uid, staff).catch(() => {});
+            updateShopPreferencesCloud({
+              patch: { stickerW: wMm, stickerH: hMm },
+              fallbackSettings: state.settings,
+              fallbackReceiptCfg: nextCfg,
+              staff,
+            }).catch(() => {});
           }
           const html = buildZebraStickersHtml(
             product,
@@ -1481,8 +2120,20 @@ export default function App() {
         onCancel={() => setDeleteTarget(null)}
         onConfirm={async () => {
           if (deleteTarget) {
+            const removed = deleteTarget;
             try {
-              await deleteProductCloud(deleteTarget, staff);
+              await deleteProductCloud(removed, staff);
+              if (staff.role === 'admin') {
+                pushAdminUndo({
+                  label: `حذف صنف ${removed.name}`,
+                  undo: async () => {
+                    await upsertProductCloud(removed, true, staff);
+                  },
+                  redo: async () => {
+                    await deleteProductCloud(removed, staff);
+                  },
+                });
+              }
               playAccountingSound('return_void');
               notify('تم حذف الصنف من المستودع');
             } catch (err) {
@@ -1490,6 +2141,94 @@ export default function App() {
             }
           }
           setDeleteTarget(null);
+        }}
+      />
+
+      <ConfirmModal
+        open={!!deleteExpenseTarget}
+        title="حذف مصروف خاطئ"
+        message={`هل تريد حذف المصروف "${deleteExpenseTarget?.title || ''}"؟ سيتم تحديث صندوق اليوم وسجل الرقابة تلقائياً.`}
+        confirmLabel="نعم، حذف المصروف"
+        onCancel={() => setDeleteExpenseTarget(null)}
+        onConfirm={async () => {
+          if (deleteExpenseTarget) {
+            const removed = deleteExpenseTarget;
+            try {
+              await deleteExpenseCloud(removed, staff);
+              if (staff.role === 'admin') {
+                pushAdminUndo({
+                  label: `حذف مصروف: ${removed.title}`,
+                  undo: async () => {
+                    await addExpenseCloud(removed, staff);
+                  },
+                  redo: async () => {
+                    await deleteExpenseCloud(removed, staff);
+                  },
+                });
+              }
+              playAccountingSound('return_void');
+              notify('تم حذف المصروف بنجاح');
+            } catch (err) {
+              reportError(err, 'تعذر حذف المصروف.');
+            }
+          }
+          setDeleteExpenseTarget(null);
+        }}
+      />
+
+      <ConfirmModal
+        open={!!deleteDebtTarget}
+        title="حذف سجل دين"
+        message={`هل تريد حذف سجل ذمة "${deleteDebtTarget?.name || ''}" نهائياً؟ (يفضّل تسوية الفاتورة كمرتجع إذا كانت ناتجة عن فاتورة بيع خاطئة).`}
+        confirmLabel="نعم، حذف السجل"
+        onCancel={() => setDeleteDebtTarget(null)}
+        onConfirm={async () => {
+          if (deleteDebtTarget) {
+            try {
+              await deleteDebtCloud(deleteDebtTarget, staff);
+              playAccountingSound('return_void');
+              notify('تم حذف سجل الدين');
+            } catch (err) {
+              reportError(err, 'تعذر حذف سجل الدين.');
+            }
+          }
+          setDeleteDebtTarget(null);
+        }}
+      />
+
+      <ConfirmModal
+        open={!!deleteRepairTarget}
+        title="حذف بطاقة صيانة"
+        message={`هل تريد حذف بطاقة صيانة ${deleteRepairTarget?.id || ''} (${deleteRepairTarget?.device || ''})؟${
+          deleteRepairTarget?.partId && deleteRepairTarget?.status !== 'ملغي'
+            ? ' ملاحظة: يفضّل الضغط على "إلغاء الصيانة" أولاً إذا أردت إرجاع قطعة الغيار المحجوزة للمستودع.'
+            : ''
+        }`}
+        confirmLabel="نعم، حذف نهائي"
+        onCancel={() => setDeleteRepairTarget(null)}
+        onConfirm={async () => {
+          if (deleteRepairTarget) {
+            const removed = deleteRepairTarget;
+            try {
+              await deleteRepairCloud(removed, staff);
+              if (staff.role === 'admin') {
+                pushAdminUndo({
+                  label: `حذف صيانة ${removed.id}`,
+                  undo: async () => {
+                    await createRepairCloud({ repair: removed, reservedPart: null, staff });
+                  },
+                  redo: async () => {
+                    await deleteRepairCloud(removed, staff);
+                  },
+                });
+              }
+              playAccountingSound('return_void');
+              notify(`تم حذف بطاقة الصيانة ${removed.id}`);
+            } catch (err) {
+              reportError(err, 'تعذر حذف بطاقة الصيانة.');
+            }
+          }
+          setDeleteRepairTarget(null);
         }}
       />
 

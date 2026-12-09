@@ -8,21 +8,22 @@ import {
   generateThermalBarcodeDataUrl,
   generateQrDataUrl,
   getWarrantyStatus,
+  sanitizeSafeImageSrc,
 } from './helpers';
-import { getThermalLogoUrl } from './logoProcessor';
+import { getThermalLogoUrl, TZS_THERMAL_LOGO } from './logoProcessor';
 
 function renderThermalLogoBlock(state: StoreState, forPreview = false): string {
   const cfg = state.receiptCfg;
   if (!cfg.showLogo) return '';
-  const logoSrc = getThermalLogoUrl(cfg);
+  const logoSrc = sanitizeSafeImageSrc(getThermalLogoUrl(cfg), TZS_THERMAL_LOGO);
   const widthMm = Math.min(66, Math.max(40, cfg.thermalLogoWidthMm || 54));
   const widthCss = forPreview ? `${Math.round((widthMm / 66) * 100)}%` : `${widthMm}mm`;
-  const contrastPct = cfg.thermalDarkness || 115;
+  const contrastPct = Math.min(180, Math.max(80, Number(cfg.thermalDarkness) || 115));
   const isCrisp = cfg.thermalLogoMode !== 'grayscale';
 
   return `
     <div style="width:100%; margin:0; padding:0; line-height:0; text-align:center;">
-      <img src="${logoSrc}" class="${isCrisp ? 'thermal-logo-crisp' : ''}" style="width:${widthCss}; max-width:100%; height:auto; display:block; margin:0 auto; padding:0; object-fit:contain; filter:contrast(${contrastPct}%);" alt="TZS Logo" />
+      <img src="${escHtml(logoSrc)}" class="${isCrisp ? 'thermal-logo-crisp' : ''}" style="width:${widthCss}; max-width:100%; height:auto; display:block; margin:0 auto; padding:0; object-fit:contain; filter:contrast(${contrastPct}%);" alt="TZS Logo" />
     </div>
   `;
 }

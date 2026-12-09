@@ -24,7 +24,11 @@ service cloud.firestore {
     }
 
     function isVerified() {
-      return isSignedIn() && request.auth.token.email_verified == true && request.auth.token.email is string;
+      return isSignedIn() &&
+        ('email_verified' in request.auth.token) &&
+        request.auth.token.email_verified == true &&
+        ('email' in request.auth.token) &&
+        request.auth.token.email is string;
     }
 
     function isOwnerEmail() {
@@ -40,19 +44,19 @@ service cloud.firestore {
     }
 
     function isActiveStaff() {
-      return isOwnerEmail() || (isVerified() && staffDocExists() && staffDoc().active == true);
+      return isOwnerEmail() || (isSignedIn() && staffDocExists() && staffDoc().active == true);
     }
 
     function isAdmin() {
-      return isOwnerEmail() || (isVerified() && staffDocExists() && staffDoc().active == true && staffDoc().role == 'admin');
+      return isOwnerEmail() || (isSignedIn() && staffDocExists() && staffDoc().active == true && staffDoc().role == 'admin');
     }
 
     function isCashier() {
-      return isVerified() && staffDocExists() && staffDoc().active == true && staffDoc().role == 'cashier';
+      return isSignedIn() && staffDocExists() && staffDoc().active == true && staffDoc().role == 'cashier';
     }
 
     function isTechnician() {
-      return isVerified() && staffDocExists() && staffDoc().active == true && staffDoc().role == 'technician';
+      return isSignedIn() && staffDocExists() && staffDoc().active == true && staffDoc().role == 'technician';
     }
 
     function isValidRole(r) {
@@ -68,11 +72,26 @@ service cloud.firestore {
       allow get: if isValidId(docId) && isSignedIn();
     }
 
+    // One-time atomic first-run Admin bootstrap sentinel (contains zero PII)
+    match /systemBootstrap/{docId} {
+      allow get: if docId == 'admin';
+      allow list: if false;
+      allow create: if docId == 'admin' &&
+        isSignedIn() &&
+        incoming().keys().hasAll(['claimed', 'serverCreatedAt']) &&
+        incoming().keys().hasOnly(['claimed', 'serverCreatedAt']) &&
+        incoming().claimed == true &&
+        incoming().serverCreatedAt == request.time &&
+        (isOwnerEmail() || existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)));
+      allow update, delete: if false;
+    }
+
     // 3. Staff Users (PII-isolated RBAC source of truth)
     function isValidStaffUser(data) {
       return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'active', 'inviteId', 'serverCreatedAt', 'serverUpdatedAt']) &&
-        data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'active', 'inviteId', 'serverCreatedAt', 'serverUpdatedAt']) &&
+        data.keys().hasOnly(['uid', 'username', 'email', 'displayName', 'role', 'active', 'inviteId', 'serverCreatedAt', 'serverUpdatedAt']) &&
         isValidId(data.uid) &&
+        (!('username' in data) || (data.username is string && data.username.size() >= 1 && data.username.size() <= 60)) &&
         data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
         data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
         isValidRole(data.role) &&
@@ -93,23 +112,36 @@ service cloud.firestore {
     }
 
     match /users/{userId} {
-      allow get: if isValidId(userId) && isVerified() && (userId == request.auth.uid || isAdmin());
-      allow list: if isAdmin() && resource.data.uid is string;
+      allow get: if isValidId(userId) && isSignedIn() && (userId == request.auth.uid || isAdmin());
+      allow list: if isAdmin();
       allow create: if isValidId(userId) &&
-        isVerified() &&
+        isSignedIn() &&
         isValidStaffUser(incoming()) &&
         incoming().uid == userId &&
-        incoming().uid == request.auth.uid &&
-        incoming().email == request.auth.token.email.lower() &&
-        incoming().active == true &&
         incoming().serverCreatedAt == request.time &&
         incoming().serverUpdatedAt == request.time &&
         (
-          (isOwnerEmail() && incoming().role == 'admin') ||
-          isValidInviteClaim(incoming())
+          isAdmin() ||
+          (
+            incoming().uid == request.auth.uid &&
+            incoming().active == true &&
+            (
+              (isOwnerEmail() && incoming().role == 'admin') ||
+              (
+                !exists(/databases/$(database)/documents/systemBootstrap/admin) &&
+                existsAfter(/databases/$(database)/documents/systemBootstrap/admin) &&
+                incoming().role == 'admin'
+              ) ||
+              (
+                isVerified() &&
+                incoming().email == request.auth.token.email.lower() &&
+                isValidInviteClaim(incoming())
+              )
+            )
+          )
         );
       allow update: if isValidId(userId) &&
-        isVerified() &&
+        isSignedIn() &&
         isValidStaffUser(incoming()) &&
         incoming().uid == existing().uid &&
         incoming().email == existing().email &&
@@ -117,7 +149,7 @@ service cloud.firestore {
         incoming().serverCreatedAt == existing().serverCreatedAt &&
         incoming().serverUpdatedAt == request.time &&
         (
-          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'active', 'serverUpdatedAt'])) ||
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'username', 'role', 'active', 'serverUpdatedAt'])) ||
           (userId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'serverUpdatedAt']))
         );
       allow delete: if isValidId(userId) && isAdmin() && userId != request.auth.uid;
@@ -138,8 +170,8 @@ service cloud.firestore {
     }
 
     match /teamInvites/{inviteId} {
-      allow get: if isValidId(inviteId) && isVerified() && (isAdmin() || existing().email == request.auth.token.email.lower());
-      allow list: if isVerified() && (isAdmin() || resource.data.email == request.auth.token.email.lower());
+      allow get: if isValidId(inviteId) && (isAdmin() || (isVerified() && existing().email == request.auth.token.email.lower()));
+      allow list: if isAdmin() || (isVerified() && resource.data.email == request.auth.token.email.lower());
       allow create: if isValidId(inviteId) &&
         isAdmin() &&
         isValidTeamInvite(incoming()) &&
@@ -205,7 +237,7 @@ service cloud.firestore {
 
     match /shopConfig/{configId} {
       allow get: if isValidId(configId) && isActiveStaff();
-      allow list: if isActiveStaff() && resource.data.shopName is string;
+      allow list: if isActiveStaff();
       allow create: if isValidId(configId) &&
         isAdmin() &&
         isValidShopConfig(incoming()) &&
@@ -239,7 +271,7 @@ service cloud.firestore {
 
     match /products/{productId} {
       allow get: if isValidId(productId) && isActiveStaff();
-      allow list: if isActiveStaff() && resource.data.id is string;
+      allow list: if isActiveStaff();
       allow create: if isValidId(productId) &&
         isAdmin() &&
         isValidProduct(incoming()) &&
@@ -309,7 +341,7 @@ service cloud.firestore {
 
     match /repairs/{repairId} {
       allow get: if isValidId(repairId) && isActiveStaff();
-      allow list: if isActiveStaff() && resource.data.id is string;
+      allow list: if isActiveStaff();
       allow create: if isValidId(repairId) &&
         isActiveStaff() &&
         isValidRepairOrder(incoming()) &&
@@ -387,7 +419,7 @@ service cloud.firestore {
 
     match /invoices/{invoiceId} {
       allow get: if isValidId(invoiceId) && isActiveStaff();
-      allow list: if isActiveStaff() && resource.data.id is string;
+      allow list: if isActiveStaff();
       allow create: if isValidId(invoiceId) &&
         isValidInvoice(incoming()) &&
         incoming().id == invoiceId &&
@@ -432,7 +464,7 @@ service cloud.firestore {
 
     match /expenses/{expenseId} {
       allow get: if isValidId(expenseId) && isActiveStaff();
-      allow list: if isActiveStaff() && resource.data.id is string;
+      allow list: if isActiveStaff();
       allow create: if isValidId(expenseId) &&
         (isAdmin() || isCashier()) &&
         isValidExpense(incoming()) &&
@@ -474,7 +506,7 @@ service cloud.firestore {
 
     match /debts/{debtId} {
       allow get: if isValidId(debtId) && isActiveStaff();
-      allow list: if isActiveStaff() && resource.data.id is string;
+      allow list: if isActiveStaff();
       allow create: if isValidId(debtId) &&
         (isAdmin() || isCashier()) &&
         isValidDebt(incoming()) &&
@@ -527,7 +559,7 @@ service cloud.firestore {
 
     match /shifts/{shiftId} {
       allow get: if isValidId(shiftId) && isActiveStaff();
-      allow list: if isActiveStaff() && resource.data.id is string;
+      allow list: if isActiveStaff();
       allow create: if isValidId(shiftId) &&
         (isAdmin() || isCashier()) &&
         isValidShift(incoming()) &&
@@ -577,7 +609,7 @@ service cloud.firestore {
 
     match /auditLogs/{logId} {
       allow get: if isValidId(logId) && isAdmin();
-      allow list: if isAdmin() && resource.data.actorUid is string;
+      allow list: if isAdmin();
       allow create: if isValidId(logId) &&
         isActiveStaff() &&
         isValidAuditLog(incoming()) &&

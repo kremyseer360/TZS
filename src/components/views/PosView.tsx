@@ -567,12 +567,13 @@ export const PosView: React.FC<PosViewProps> = ({
           </div>
 
           <button
+            id="posCheckoutBtn"
             type="button"
             onClick={handleCompleteSale}
             disabled={cart.length === 0 || exceedsCashierLimit}
             className="w-full py-3 bg-gradient-to-l from-cyan-500 to-purple-700 hover:brightness-105 disabled:opacity-45 text-white font-extrabold rounded-xl text-sm transition cursor-pointer"
           >
-            إتمام البيع وإصدار الفاتورة
+            إتمام البيع وإصدار الفاتورة (F9)
           </button>
         </div>
       </div>

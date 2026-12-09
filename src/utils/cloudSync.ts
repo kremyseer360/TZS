@@ -1,11 +1,21 @@
-import type { User } from 'firebase/auth';
+import { deleteApp, initializeApp } from 'firebase/app';
+import {
+  createUserWithEmailAndPassword,
+  getAuth,
+  signInWithEmailAndPassword,
+  signOut,
+  type User,
+} from 'firebase/auth';
 import {
   collection,
   deleteDoc,
   doc,
+  getCountFromServer,
   getDoc,
+  getDocFromServer,
   getDocs,
   limit,
+  orderBy,
   query,
   serverTimestamp,
   setDoc,
@@ -13,8 +23,9 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
-import { db, handleFirestoreError, OperationType } from '../firebase';
+import { auth, db, firebaseConfig, handleFirestoreError, OperationType } from '../firebase';
 import type {
+  AuditLogEntry,
   Debt,
   DebtPayment,
   Expense,
@@ -65,28 +76,291 @@ export function buildAuditPayload(params: {
     actorRole: params.actorRole,
     action: clampStr(params.action, 80),
     targetId: clampStr(params.targetId || '', 128),
-    summary: clampStr(params.summary, 280),
-    amountUsd: typeof params.amountUsd === 'number' ? Number(params.amountUsd) : 0,
+    summary: clampStr(params.summary, 280) || 'عملية',
+    amountUsd: typeof params.amountUsd === 'number' && Number.isFinite(params.amountUsd) ? Number(params.amountUsd) : 0,
     createdAtMs: Date.now(),
     serverCreatedAt: serverTimestamp(),
   };
 }
 
+export const STAFF_EMAIL_DOMAIN = 'tzs.store';
+
+export interface CloudSyncReport {
+  ok: boolean;
+  projectId: string;
+  databaseId: string;
+  fromCache: boolean;
+  latencyMs: number;
+  checkedAt: number;
+  counts: {
+    products: number;
+    invoices: number;
+    repairs: number;
+    expenses: number;
+    debts: number;
+    staff: number;
+  };
+  error?: string;
+}
+
+export function usernameToAuthEmail(rawInput: string): { username: string; email: string } {
+  const trimmed = String(rawInput || '').trim().toLowerCase();
+  if (!trimmed) {
+    throw new Error('يرجى إدخال اسم المستخدم.');
+  }
+  if (trimmed.includes('@')) {
+    const localPart = trimmed.split('@')[0] || trimmed;
+    return { username: localPart.slice(0, 60), email: trimmed.slice(0, 160) };
+  }
+  if (!/^[a-z0-9._-]{3,32}$/.test(trimmed)) {
+    throw new Error('اسم المستخدم يجب أن يتكون من 3 إلى 32 حرفاً أو رقماً بالإنجليزية فقط (مثل admin أو ahmed1).');
+  }
+  return {
+    username: trimmed,
+    email: `${trimmed}@${STAFF_EMAIL_DOMAIN}`,
+  };
+}
+
+export async function checkAdminBootstrapOpen(): Promise<boolean> {
+  try {
+    const ref = doc(db, 'systemBootstrap', 'admin');
+    try {
+      const serverSnap = await getDocFromServer(ref);
+      return !serverSnap.exists();
+    } catch {
+      const restUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+        firebaseConfig.projectId
+      )}/databases/${encodeURIComponent(
+        firebaseConfig.firestoreDatabaseId
+      )}/documents/systemBootstrap/admin?key=${encodeURIComponent(firebaseConfig.apiKey)}`;
+      const res = await fetch(restUrl, { method: 'GET' });
+      if (res.status === 404) return true;
+      if (res.ok) return false;
+      const snap = await getDoc(ref);
+      return !snap.exists();
+    }
+  } catch {
+    return false;
+  }
+}
+
+export async function loginWithUsernamePassword(
+  usernameOrEmail: string,
+  password: string
+): Promise<void> {
+  const { email } = usernameToAuthEmail(usernameOrEmail);
+  if (!password) {
+    throw new Error('يرجى إدخال كلمة المرور.');
+  }
+  await signInWithEmailAndPassword(auth, email, password);
+}
+
+export async function registerInitialAdminCloud(params: {
+  displayName: string;
+  username: string;
+  password: string;
+}): Promise<void> {
+  const displayName = clampStr(params.displayName, 80);
+  if (!displayName) {
+    throw new Error('يرجى إدخال اسم المدير.');
+  }
+  const { username, email } = usernameToAuthEmail(params.username);
+  if (email === OWNER_EMAIL) {
+    throw new Error('يرجى اختيار اسم مستخدم خاص بالإدارة غير البريد الاحتياطي.');
+  }
+  if (!params.password || params.password.length < 6) {
+    throw new Error('كلمة المرور يجب أن تكون 6 أحرف أو أرقام على الأقل.');
+  }
+
+  const isOpen = await checkAdminBootstrapOpen();
+  if (!isOpen) {
+    throw new Error('تم إعداد حساب المدير مسبقاً لهذا المتجر. سجّل الدخول باسم المستخدم وكلمة المرور.');
+  }
+
+  const cred = await createUserWithEmailAndPassword(auth, email, params.password);
+  try {
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'users', cred.user.uid), {
+      uid: cred.user.uid,
+      username,
+      email,
+      displayName,
+      role: 'admin' as StaffRole,
+      active: true,
+      inviteId: '',
+      serverCreatedAt: serverTimestamp(),
+      serverUpdatedAt: serverTimestamp(),
+    });
+    batch.set(doc(db, 'systemBootstrap', 'admin'), {
+      claimed: true,
+      serverCreatedAt: serverTimestamp(),
+    });
+    await batch.commit();
+  } catch (err) {
+    await signOut(auth).catch(() => {});
+    throw err;
+  }
+}
+
+export async function createStaffUserWithPasswordCloud(params: {
+  displayName: string;
+  username: string;
+  password: string;
+  role: StaffRole;
+  admin: StaffUser;
+}): Promise<StaffUser> {
+  const displayName = clampStr(params.displayName, 80);
+  if (!displayName) {
+    throw new Error('يرجى إدخال اسم الموظف.');
+  }
+  const { username, email } = usernameToAuthEmail(params.username);
+  if (!params.password || params.password.length < 6) {
+    throw new Error('كلمة المرور يجب أن تكون 6 أحرف أو أرقام على الأقل.');
+  }
+
+  const secApp = initializeApp(
+    firebaseConfig,
+    `staffProv_${Date.now()}_${Math.floor(Math.random() * 10000)}`
+  );
+  const secAuth = getAuth(secApp);
+  let newUid = '';
+  try {
+    const cred = await createUserWithEmailAndPassword(secAuth, email, params.password);
+    newUid = cred.user.uid;
+    await signOut(secAuth);
+  } finally {
+    await deleteApp(secApp).catch(() => {});
+  }
+
+  try {
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'users', newUid), {
+      uid: newUid,
+      username,
+      email,
+      displayName,
+      role: params.role,
+      active: true,
+      inviteId: '',
+      serverCreatedAt: serverTimestamp(),
+      serverUpdatedAt: serverTimestamp(),
+    });
+    const logPayload = buildAuditPayload({
+      actorUid: params.admin.uid,
+      actorName: params.admin.displayName,
+      actorRole: params.admin.role,
+      action: 'CREATE_STAFF_USER',
+      targetId: newUid,
+      summary: `إنشاء حساب موظف: ${displayName} (@${username}) - ${params.role}`,
+    });
+    batch.set(doc(db, 'auditLogs', logPayload.id), logPayload);
+    await batch.commit();
+
+    return {
+      uid: newUid,
+      username,
+      email,
+      displayName,
+      role: params.role,
+      active: true,
+      inviteId: '',
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `users/${newUid}`);
+  }
+}
+
+export async function verifyLiveCloudSync(): Promise<CloudSyncReport> {
+  const started = performance.now();
+  try {
+    const [cfgSnap, prodCnt, invCnt, repCnt, expCnt, debtCnt, staffCnt] = await Promise.all([
+      getDocFromServer(doc(db, 'shopConfig', 'main')),
+      getCountFromServer(collection(db, 'products')),
+      getCountFromServer(collection(db, 'invoices')),
+      getCountFromServer(collection(db, 'repairs')),
+      getCountFromServer(collection(db, 'expenses')),
+      getCountFromServer(collection(db, 'debts')),
+      getCountFromServer(collection(db, 'users')),
+    ]);
+    return {
+      ok: true,
+      projectId: firebaseConfig.projectId,
+      databaseId: firebaseConfig.firestoreDatabaseId,
+      fromCache: cfgSnap.metadata.fromCache,
+      latencyMs: Math.max(1, Math.round(performance.now() - started)),
+      checkedAt: Date.now(),
+      counts: {
+        products: prodCnt.data().count,
+        invoices: invCnt.data().count,
+        repairs: repCnt.data().count,
+        expenses: expCnt.data().count,
+        debts: debtCnt.data().count,
+        staff: staffCnt.data().count,
+      },
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      projectId: firebaseConfig.projectId,
+      databaseId: firebaseConfig.firestoreDatabaseId,
+      fromCache: true,
+      latencyMs: Math.max(1, Math.round(performance.now() - started)),
+      checkedAt: Date.now(),
+      counts: { products: 0, invoices: 0, repairs: 0, expenses: 0, debts: 0, staff: 0 },
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
+
+export async function fetchAdminTeamAndAuditCloud(): Promise<{
+  users: StaffUser[];
+  invites: TeamInvite[];
+  auditLogs: AuditLogEntry[];
+}> {
+  const [usersSnap, invSnap, logsSnap] = await Promise.all([
+    getDocs(query(collection(db, 'users'), limit(100))),
+    getDocs(query(collection(db, 'teamInvites'), limit(50))),
+    getDocs(query(collection(db, 'auditLogs'), orderBy('createdAtMs', 'desc'), limit(80))),
+  ]);
+
+  const users = usersSnap.docs.map((d) => d.data() as StaffUser);
+  const invites = invSnap.docs.map((d) => d.data() as TeamInvite);
+  const auditLogs: AuditLogEntry[] = logsSnap.docs
+    .map((d) => {
+      const x = d.data();
+      return {
+        id: x.id || d.id,
+        actorUid: x.actorUid || '',
+        actorName: x.actorName || '',
+        actorRole: (x.actorRole as StaffRole) || 'cashier',
+        action: x.action || '',
+        targetId: x.targetId || '',
+        summary: x.summary || '',
+        amountUsd: Number(x.amountUsd) || 0,
+        createdAt: Number(x.createdAtMs) || Date.now(),
+      };
+    })
+    .sort((a, b) => b.createdAt - a.createdAt);
+
+  return { users, invites, auditLogs };
+}
+
 export async function ensureStaffProfile(user: User): Promise<StaffUser | null> {
   const emailLower = (user.email || '').trim().toLowerCase();
-  if (!user.emailVerified || !emailLower) return null;
+  if (!emailLower) return null;
 
   const userRef = doc(db, 'users', user.uid);
   try {
     const snap = await getDoc(userRef);
     if (snap.exists()) {
-      const data = snap.data() as StaffUser;
-      return data;
+      return snap.data() as StaffUser;
     }
 
-    if (emailLower === OWNER_EMAIL) {
+    // Verified Google Owner bootstrap
+    if (user.emailVerified && emailLower === OWNER_EMAIL) {
       const profile = {
         uid: user.uid,
+        username: 'owner',
         email: emailLower,
         displayName: clampStr(user.displayName || 'صاحب المحل', 80),
         role: 'admin' as StaffRole,
@@ -95,9 +369,20 @@ export async function ensureStaffProfile(user: User): Promise<StaffUser | null> 
         serverCreatedAt: serverTimestamp(),
         serverUpdatedAt: serverTimestamp(),
       };
-      await setDoc(userRef, profile);
+      const bootRef = doc(db, 'systemBootstrap', 'admin');
+      const bootSnap = await getDoc(bootRef);
+      const batch = writeBatch(db);
+      batch.set(userRef, profile);
+      if (!bootSnap.exists()) {
+        batch.set(bootRef, {
+          claimed: true,
+          serverCreatedAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
       return {
         uid: profile.uid,
+        username: profile.username,
         email: profile.email,
         displayName: profile.displayName,
         role: profile.role,
@@ -106,7 +391,11 @@ export async function ensureStaffProfile(user: User): Promise<StaffUser | null> 
       };
     }
 
-    // Query active invitation matching user's verified Google email
+    // Verified Google employee matching active invite
+    if (!user.emailVerified) {
+      return null;
+    }
+
     const q = query(
       collection(db, 'teamInvites'),
       where('email', '==', emailLower),
@@ -119,6 +408,7 @@ export async function ensureStaffProfile(user: User): Promise<StaffUser | null> 
     const invData = activeInvite.data() as TeamInvite;
     const staffProfile = {
       uid: user.uid,
+      username: clampStr(emailLower.split('@')[0], 60),
       email: emailLower,
       displayName: clampStr(invData.displayName || user.displayName || emailLower.split('@')[0], 80),
       role: invData.role,
@@ -130,6 +420,7 @@ export async function ensureStaffProfile(user: User): Promise<StaffUser | null> 
     await setDoc(userRef, staffProfile);
     return {
       uid: staffProfile.uid,
+      username: staffProfile.username,
       email: staffProfile.email,
       displayName: staffProfile.displayName,
       role: staffProfile.role,
@@ -160,7 +451,9 @@ export function buildShopConfigPayload(
     footerNote: clampStr(receiptCfg.footerNote ?? def.footerNote, 200),
     logoDataUrl: String(receiptCfg.logoDataUrl || '').slice(0, 250000),
     thermalLogoDataUrl: String(receiptCfg.thermalLogoDataUrl || '').slice(0, 250000),
-    thermalLogoMode: receiptCfg.thermalLogoMode || 'crisp',
+    thermalLogoMode: ['grayscale', 'crisp', 'dither'].includes(receiptCfg.thermalLogoMode)
+      ? receiptCfg.thermalLogoMode
+      : 'crisp',
     thermalLogoWidthMm: Math.min(66, Math.max(40, Number(receiptCfg.thermalLogoWidthMm) || 54)),
     thermalDarkness: Math.min(180, Math.max(80, Number(receiptCfg.thermalDarkness) || 115)),
     showLogo: Boolean(receiptCfg.showLogo),
@@ -172,8 +465,12 @@ export function buildShopConfigPayload(
     showCustomQr: Boolean(receiptCfg.showCustomQr),
     qrValue: clampStr(receiptCfg.qrValue || '', 300),
     qrLabel: clampStr(receiptCfg.qrLabel || '', 120),
-    borderStyle: receiptCfg.borderStyle || 'classic',
-    fontSize: receiptCfg.fontSize || '12',
+    borderStyle: ['classic', 'boxed', 'compact'].includes(receiptCfg.borderStyle)
+      ? receiptCfg.borderStyle
+      : 'classic',
+    fontSize: ['11', '12', '13'].includes(String(receiptCfg.fontSize))
+      ? String(receiptCfg.fontSize)
+      : '12',
     stickerW: Math.min(120, Math.max(15, Number(receiptCfg.stickerW) || 40)),
     stickerH: Math.min(160, Math.max(15, Number(receiptCfg.stickerH) || 25)),
     migrationDone,
@@ -217,9 +514,74 @@ export async function saveShopConfigCloud(
         actorRole: staff.role,
         action: 'UPDATE_CONFIG',
         targetId: 'main',
-        summary: `تحديث الإعدادات وسعر الصرف (1$ = ${settings.exchangeRate} ل.س)`,
+        summary: `تحديث إعدادات المتجر والفاتورة (1$ = ${settings.exchangeRate} ل.س)`,
       })
     );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'shopConfig/main');
+  }
+}
+
+export async function updateShopPreferencesCloud(params: {
+  patch: Partial<{
+    exchangeRate: number;
+    primaryCurrency: 'SYP' | 'USD';
+    autoPrint: boolean;
+    stickerW: number;
+    stickerH: number;
+  }>;
+  fallbackSettings: StoreSettings;
+  fallbackReceiptCfg: ReceiptConfig;
+  staff: StaffUser;
+  auditSummary?: string;
+}): Promise<void> {
+  const { patch, fallbackSettings, fallbackReceiptCfg, staff, auditSummary } = params;
+  const cfgRef = doc(db, 'shopConfig', 'main');
+  try {
+    const updatePayload: Record<string, unknown> = {
+      updatedByUid: clampStr(staff.uid, 128),
+      serverUpdatedAt: serverTimestamp(),
+    };
+    if (typeof patch.exchangeRate === 'number') {
+      updatePayload.exchangeRate = Math.max(1, Number(patch.exchangeRate) || 14500);
+    }
+    if (patch.primaryCurrency === 'USD' || patch.primaryCurrency === 'SYP') {
+      updatePayload.primaryCurrency = patch.primaryCurrency;
+    }
+    if (typeof patch.autoPrint === 'boolean') {
+      updatePayload.autoPrint = patch.autoPrint;
+    }
+    if (typeof patch.stickerW === 'number') {
+      updatePayload.stickerW = Math.min(120, Math.max(15, patch.stickerW));
+    }
+    if (typeof patch.stickerH === 'number') {
+      updatePayload.stickerH = Math.min(160, Math.max(15, patch.stickerH));
+    }
+
+    try {
+      await updateDoc(cfgRef, updatePayload);
+    } catch {
+      const fullPayload = buildShopConfigPayload(
+        fallbackSettings,
+        fallbackReceiptCfg,
+        staff.uid,
+        true,
+        true
+      );
+      await setDoc(cfgRef, fullPayload);
+    }
+
+    if (auditSummary) {
+      const logPayload = buildAuditPayload({
+        actorUid: staff.uid,
+        actorName: staff.displayName,
+        actorRole: staff.role,
+        action: 'UPDATE_CONFIG',
+        targetId: 'main',
+        summary: auditSummary,
+      });
+      await setDoc(doc(db, 'auditLogs', logPayload.id), logPayload);
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, 'shopConfig/main');
   }
@@ -242,17 +604,7 @@ export async function migrateLocalStoreToFirestore(
     }
 
     const ops: Array<{ ref: ReturnType<typeof doc>; data: Record<string, unknown> }> = [];
-
-    ops.push({
-      ref: cfgRef,
-      data: buildShopConfigPayload(
-        localState.settings,
-        localState.receiptCfg,
-        staff.uid,
-        true,
-        !cfgSnap.exists()
-      ),
-    });
+    const validStatuses = ['قيد الفحص', 'بانتظار قطعة', 'جاهز للتسليم', 'تم التسليم', 'ملغي'];
 
     for (const p of localState.products) {
       const id = sanitizeDocId(p.id);
@@ -260,9 +612,9 @@ export async function migrateLocalStoreToFirestore(
         ref: doc(db, 'products', id),
         data: {
           id,
-          barcode: clampStr(p.barcode || id, 64),
-          name: clampStr(p.name || 'صنف', 140),
-          category: clampStr(p.category || 'عام', 60),
+          barcode: clampStr(p.barcode, 64) || id,
+          name: clampStr(p.name, 140) || 'صنف',
+          category: clampStr(p.category, 60) || 'عام',
           cost: Math.max(0, Number(p.cost) || 0),
           price: Math.max(0, Number(p.price) || 0),
           stock: Math.max(0, Number(p.stock) || 0),
@@ -279,11 +631,11 @@ export async function migrateLocalStoreToFirestore(
         ref: doc(db, 'repairs', id),
         data: {
           id,
-          custName: clampStr(r.custName || 'زبون', 100),
+          custName: clampStr(r.custName, 100) || 'زبون',
           custPhone: clampStr(r.custPhone || '', 40),
-          device: clampStr(r.device || 'جهاز', 120),
+          device: clampStr(r.device, 120) || 'جهاز',
           imei: clampStr(r.imei || '', 64),
-          issue: clampStr(r.issue || 'صيانة', 400),
+          issue: clampStr(r.issue, 400) || 'صيانة',
           price: Math.max(0, Number(r.price) || 0),
           depositUsd: Math.max(0, Number(r.depositUsd) || 0),
           accessories: clampStr(r.accessories || '', 200),
@@ -293,14 +645,16 @@ export async function migrateLocalStoreToFirestore(
           partCost: Math.max(0, Number(r.partCost) || 0),
           passcode: clampStr(r.passcode || '', 32),
           pattern: clampStr(r.pattern || '', 40),
-          checks: Array.isArray(r.checks) ? r.checks.slice(0, 20).map((c) => clampStr(c, 60)) : [],
-          status: r.status || 'قيد الفحص',
+          checks: Array.isArray(r.checks)
+            ? r.checks.slice(0, 20).map((c) => clampStr(c, 60)).filter(Boolean)
+            : [],
+          status: validStatuses.includes(r.status) ? r.status : 'قيد الفحص',
           billedInvoiceId: clampStr(r.billedInvoiceId || '', 128),
           warrantyDays: Math.max(0, Number(r.warrantyDays) || 14),
           assignedTech: clampStr(r.assignedTech || '', 80),
           createdByUid: staff.uid,
-          createdByName: clampStr(staff.displayName, 80),
-          createdAtMs: r.createdAt || Date.now(),
+          createdByName: clampStr(staff.displayName, 80) || 'الإدارة',
+          createdAtMs: Math.max(1, Number(r.createdAt) || Date.now()),
           serverCreatedAt: serverTimestamp(),
           serverUpdatedAt: serverTimestamp(),
         },
@@ -308,33 +662,39 @@ export async function migrateLocalStoreToFirestore(
     }
 
     for (const inv of localState.invoices) {
-      if (!inv.items || inv.items.length === 0) continue;
+      if (!Array.isArray(inv.items) || inv.items.length === 0) continue;
+      const validItems = inv.items.filter((it) => it && typeof it === 'object').slice(0, 100);
+      if (validItems.length === 0) continue;
       const id = sanitizeDocId(inv.id);
-      const sub = inv.items.reduce((s, it) => s + (it.price || 0) * (it.qty || 1), 0);
+      const sub = validItems.reduce((s, it) => s + (Number(it.price) || 0) * (Number(it.qty) || 1), 0);
       const disc = Math.max(0, Number(inv.discount) || 0);
       const discPct = sub > 0 ? Math.min(100, Math.round((disc / sub) * 1000) / 10) : 0;
+      const cMode =
+        inv.currencyMode === 'syp' || inv.currencyMode === 'usd' || inv.currencyMode === 'both'
+          ? inv.currencyMode
+          : 'both';
       ops.push({
         ref: doc(db, 'invoices', id),
         data: {
           id,
-          custName: clampStr(inv.custName || 'زبون نقدي', 100),
+          custName: clampStr(inv.custName, 100) || 'زبون نقدي',
           custPhone: clampStr(inv.custPhone || '', 40),
-          items: inv.items.slice(0, 100),
+          items: validItems,
           discount: disc,
           discountPct: discPct,
           totalUsd: Math.max(0, Number(inv.totalUsd) || 0),
-          payment: clampStr(inv.payment || 'كاش', 60),
+          payment: clampStr(inv.payment, 60) || 'كاش',
           warrantyDays: Math.max(0, Number(inv.warrantyDays) || 0),
-          currencyMode: inv.currencyMode || 'both',
+          currencyMode: cMode,
           exchangeRateAtSale: Math.max(1, Number(inv.exchangeRateAtSale) || localState.settings.exchangeRate || 14500),
           repairId: clampStr(inv.repairId || '', 128),
           status: inv.status === 'returned' ? 'returned' : 'active',
           returnReason: clampStr(inv.returnReason || '', 200),
           returnedByUid: clampStr(inv.returnedByUid || '', 128),
-          returnedAtMs: Number(inv.returnedAtMs) || 0,
+          returnedAtMs: Math.max(0, Number(inv.returnedAtMs) || 0),
           createdByUid: staff.uid,
-          createdByName: clampStr(staff.displayName, 80),
-          createdAtMs: inv.createdAt || Date.now(),
+          createdByName: clampStr(staff.displayName, 80) || 'الإدارة',
+          createdAtMs: Math.max(1, Number(inv.createdAt) || Date.now()),
           serverCreatedAt: serverTimestamp(),
           serverUpdatedAt: serverTimestamp(),
         },
@@ -347,11 +707,11 @@ export async function migrateLocalStoreToFirestore(
         ref: doc(db, 'expenses', id),
         data: {
           id,
-          title: clampStr(exp.title || 'مصروف', 140),
+          title: clampStr(exp.title, 140) || 'مصروف',
           amount: Math.max(0.01, Number(exp.amount) || 0.01),
           createdByUid: staff.uid,
-          createdByName: clampStr(staff.displayName, 80),
-          createdAtMs: exp.createdAt || Date.now(),
+          createdByName: clampStr(staff.displayName, 80) || 'الإدارة',
+          createdAtMs: Math.max(1, Number(exp.createdAt) || Date.now()),
           serverCreatedAt: serverTimestamp(),
           serverUpdatedAt: serverTimestamp(),
         },
@@ -366,30 +726,46 @@ export async function migrateLocalStoreToFirestore(
         ref: doc(db, 'debts', id),
         data: {
           id,
-          name: clampStr(d.name || 'زبون', 100),
+          name: clampStr(d.name, 100) || 'زبون',
           phone: clampStr(d.phone || '', 40),
           amount: amt,
           paidAmount: paidAmt,
           note: clampStr(d.note || '', 240),
           paid: Boolean(d.paid || paidAmt >= amt),
-          payments: Array.isArray(d.payments) ? d.payments.slice(0, 50) : [],
+          payments: Array.isArray(d.payments)
+            ? d.payments.filter((p) => p && typeof p === 'object').slice(0, 50)
+            : [],
           invoiceId: clampStr(d.invoiceId || '', 128),
           createdByUid: staff.uid,
-          createdAtMs: d.createdAt || Date.now(),
+          createdAtMs: Math.max(1, Number(d.createdAt) || Date.now()),
           serverCreatedAt: serverTimestamp(),
           serverUpdatedAt: serverTimestamp(),
         },
       });
     }
 
-    // Commit in safe chunks <= 400
-    for (let i = 0; i < ops.length; i += 400) {
-      const chunk = ops.slice(i, i + 400);
+    // Commit data records in safe batches <= 10 so rules evaluation stays well within batch limits
+    for (let i = 0; i < ops.length; i += 10) {
+      const chunk = ops.slice(i, i + 10);
       const batch = writeBatch(db);
       for (const op of chunk) {
         batch.set(op.ref, op.data);
       }
       await batch.commit();
+    }
+
+    // Commit shopConfig/main with migrationDone=true last
+    const cfgPayload = buildShopConfigPayload(
+      localState.settings,
+      localState.receiptCfg,
+      staff.uid,
+      true,
+      !cfgSnap.exists()
+    );
+    if (cfgSnap.exists()) {
+      await updateDoc(cfgRef, cfgPayload);
+    } else {
+      await setDoc(cfgRef, cfgPayload);
     }
 
     localStorage.setItem(flagKey, 'done');
@@ -867,10 +1243,10 @@ export async function addExpenseCloud(expense: Expense, staff: StaffUser): Promi
     const batch = writeBatch(db);
     batch.set(doc(db, 'expenses', id), {
       id,
-      title: clampStr(expense.title, 140),
+      title: clampStr(expense.title, 140) || 'مصروف',
       amount: Math.max(0.01, expense.amount),
       createdByUid: staff.uid,
-      createdByName: clampStr(staff.displayName, 80),
+      createdByName: clampStr(staff.displayName, 80) || 'موظف',
       createdAtMs: expense.createdAt,
       serverCreatedAt: serverTimestamp(),
       serverUpdatedAt: serverTimestamp(),
@@ -888,6 +1264,99 @@ export async function addExpenseCloud(expense: Expense, staff: StaffUser): Promi
     await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `expenses/${id}`);
+  }
+}
+
+export async function updateExpenseCloud(params: {
+  expense: Expense;
+  title: string;
+  amount: number;
+  admin: StaffUser;
+}): Promise<void> {
+  const id = sanitizeDocId(params.expense.id);
+  const nextTitle = clampStr(params.title, 140) || 'مصروف';
+  const nextAmount = Math.max(0.01, Number(params.amount) || 0.01);
+  try {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'expenses', id), {
+      title: nextTitle,
+      amount: nextAmount,
+      serverUpdatedAt: serverTimestamp(),
+    });
+    const logPayload = buildAuditPayload({
+      actorUid: params.admin.uid,
+      actorName: params.admin.displayName,
+      actorRole: params.admin.role,
+      action: 'UPDATE_EXPENSE',
+      targetId: id,
+      summary: `تعديل مصروف (${id}): ${nextTitle} ($${nextAmount.toFixed(2)})`,
+      amountUsd: -nextAmount,
+    });
+    batch.set(doc(db, 'auditLogs', logPayload.id), logPayload);
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `expenses/${id}`);
+  }
+}
+
+export async function deleteExpenseCloud(expense: Expense, admin: StaffUser): Promise<void> {
+  const id = sanitizeDocId(expense.id);
+  try {
+    const batch = writeBatch(db);
+    batch.delete(doc(db, 'expenses', id));
+    const logPayload = buildAuditPayload({
+      actorUid: admin.uid,
+      actorName: admin.displayName,
+      actorRole: admin.role,
+      action: 'DELETE_EXPENSE',
+      targetId: id,
+      summary: `حذف مصروف خاطئ: ${expense.title} ($${expense.amount.toFixed(2)})`,
+      amountUsd: expense.amount,
+    });
+    batch.set(doc(db, 'auditLogs', logPayload.id), logPayload);
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `expenses/${id}`);
+  }
+}
+
+export async function deleteDebtCloud(debt: Debt, admin: StaffUser): Promise<void> {
+  const id = sanitizeDocId(debt.id);
+  try {
+    const batch = writeBatch(db);
+    batch.delete(doc(db, 'debts', id));
+    const logPayload = buildAuditPayload({
+      actorUid: admin.uid,
+      actorName: admin.displayName,
+      actorRole: admin.role,
+      action: 'DELETE_DEBT',
+      targetId: id,
+      summary: `حذف سجل دين خاطئ: ${debt.name} ($${debt.amount.toFixed(2)})`,
+    });
+    batch.set(doc(db, 'auditLogs', logPayload.id), logPayload);
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `debts/${id}`);
+  }
+}
+
+export async function deleteRepairCloud(repair: RepairOrder, admin: StaffUser): Promise<void> {
+  const id = sanitizeDocId(repair.id);
+  try {
+    const batch = writeBatch(db);
+    batch.delete(doc(db, 'repairs', id));
+    const logPayload = buildAuditPayload({
+      actorUid: admin.uid,
+      actorName: admin.displayName,
+      actorRole: admin.role,
+      action: 'DELETE_REPAIR',
+      targetId: id,
+      summary: `حذف بطاقة صيانة: ${repair.id} (${repair.device})`,
+    });
+    batch.set(doc(db, 'auditLogs', logPayload.id), logPayload);
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `repairs/${id}`);
   }
 }
 
