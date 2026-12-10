@@ -793,10 +793,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     }
                     className="w-full p-1.5 border border-slate-200 rounded-lg bg-white font-bold text-[11px] text-slate-700"
                   >
-                    <option value="driver">طباعة صامتة عبر التعريف (خط حاد وقص تلقائي)</option>
-                    <option value="escpos">إرسال ESC/POS خام مباشر (RAW)</option>
+                    <option value="driver">طباعة صامتة عبر التعريف + ESC/POS تلقائي عند التعذر</option>
+                    <option value="escpos">إرسال ESC/POS خام مباشر (RAW 576px + قص تلقائي)</option>
                   </select>
                 )}
+                <button
+                  type="button"
+                  onClick={() => onPrintTestReceipt(cfg)}
+                  className="w-full py-1.5 px-3 rounded-lg bg-[#151942] hover:bg-[#232966] text-white font-bold text-[11px] flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <Printer className="w-3 h-3" />
+                  <span>تجربة فاتورة على طابعة الفواتير (Bixolon)</span>
+                </button>
               </div>
 
               <div className="space-y-2">

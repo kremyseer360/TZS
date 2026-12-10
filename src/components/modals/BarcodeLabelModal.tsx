@@ -1,14 +1,50 @@
 import React, { useEffect, useState } from 'react';
 import { Printer, X } from 'lucide-react';
-import type { CurrencyCode, Product } from '../../types';
-import {
-  formatPrimaryMoney,
-  formatSecondaryMoney,
-  generateCrispBarcodeDataUrl,
-} from '../../utils/helpers';
+import type { CurrencyCode, Product, ReceiptConfig, StickerPriceMode } from '../../types';
+import { generateCrispBarcodeDataUrl } from '../../utils/helpers';
+import { getThermalLogoUrl } from '../../utils/logoProcessor';
+import { formatStickerPriceText } from '../../utils/printerBridge';
+
+const STICKER_PREFS_KEY = 'tzs_sticker_prefs_v1';
+
+interface SavedStickerPrefs {
+  priceMode: StickerPriceMode;
+  showShop: boolean;
+  showLogo: boolean;
+}
+
+export function loadStickerPrefs(): SavedStickerPrefs {
+  try {
+    const raw = localStorage.getItem(STICKER_PREFS_KEY);
+    if (raw) {
+      const p = JSON.parse(raw) as Partial<SavedStickerPrefs>;
+      const mode: StickerPriceMode =
+        p.priceMode === 'syp' || p.priceMode === 'usd' || p.priceMode === 'none' || p.priceMode === 'both'
+          ? p.priceMode
+          : 'both';
+      return {
+        priceMode: mode,
+        showShop: p.showShop !== false,
+        showLogo: p.showLogo !== false,
+      };
+    }
+  } catch {
+    // ignore
+  }
+  return { priceMode: 'both', showShop: true, showLogo: true };
+}
+
+export function saveStickerPrefs(prefs: SavedStickerPrefs): void {
+  try {
+    localStorage.setItem(STICKER_PREFS_KEY, JSON.stringify(prefs));
+  } catch {
+    // ignore
+  }
+}
 
 interface BarcodeLabelModalProps {
   product: Product | null;
+  receiptCfg: ReceiptConfig;
   defaultW: number;
   defaultH: number;
   primaryCurrency: CurrencyCode;
@@ -19,13 +55,22 @@ interface BarcodeLabelModalProps {
     wMm: number;
     hMm: number;
     copies: number;
-    showPrice: boolean;
+    priceMode: StickerPriceMode;
     showShop: boolean;
+    showLogo: boolean;
   }) => void;
 }
 
+const PRICE_MODES: { id: StickerPriceMode; label: string }[] = [
+  { id: 'both', label: 'دولار + سوري' },
+  { id: 'syp', label: 'سوري فقط' },
+  { id: 'usd', label: 'دولار فقط' },
+  { id: 'none', label: 'بدون سعر' },
+];
+
 export const BarcodeLabelModal: React.FC<BarcodeLabelModalProps> = ({
   product,
+  receiptCfg,
   defaultW,
   defaultH,
   primaryCurrency,
@@ -36,8 +81,9 @@ export const BarcodeLabelModal: React.FC<BarcodeLabelModalProps> = ({
   const [wMm, setWMm] = useState(defaultW || 40);
   const [hMm, setHMm] = useState(defaultH || 25);
   const [copies, setCopies] = useState(1);
-  const [showPrice, setShowPrice] = useState(true);
-  const [showShop, setShowShop] = useState(true);
+  const [priceMode, setPriceMode] = useState<StickerPriceMode>(() => loadStickerPrefs().priceMode);
+  const [showShop, setShowShop] = useState<boolean>(() => loadStickerPrefs().showShop);
+  const [showLogo, setShowLogo] = useState<boolean>(() => loadStickerPrefs().showLogo);
 
   useEffect(() => {
     setWMm(defaultW || 40);
@@ -45,11 +91,16 @@ export const BarcodeLabelModal: React.FC<BarcodeLabelModalProps> = ({
     setCopies(1);
   }, [product, defaultW, defaultH]);
 
+  useEffect(() => {
+    saveStickerPrefs({ priceMode, showShop, showLogo });
+  }, [priceMode, showShop, showLogo]);
+
   if (!product) return null;
 
   const safeW = Math.max(20, wMm || 40);
   const safeH = Math.max(15, hMm || 25);
-  const barHeight = Math.max(20, Math.round(safeH * 1.1));
+  const priceText = formatStickerPriceText(product.price, priceMode, primaryCurrency, exchangeRate);
+  const barHeight = Math.max(20, Math.round(safeH * (priceText ? 1.05 : 1.25)));
   const barWidth = safeW <= 42 ? 1.3 : 1.7;
   const barcodeUrl = generateCrispBarcodeDataUrl(product.barcode, {
     width: barWidth,
@@ -57,6 +108,7 @@ export const BarcodeLabelModal: React.FC<BarcodeLabelModalProps> = ({
     fontSize: 10,
     margin: 1,
   });
+  const logoUrl = getThermalLogoUrl(receiptCfg);
 
   return (
     <div className="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">
@@ -122,46 +174,82 @@ export const BarcodeLabelModal: React.FC<BarcodeLabelModalProps> = ({
             style={{
               width: `${Math.round(safeW * 3.78)}px`,
               height: `${Math.round(safeH * 3.78)}px`,
-              padding: '2px',
+              padding: '3px',
             }}
           >
-            {showShop && (
-              <div className="text-[8px] font-extrabold text-slate-800 leading-none">
-                TZS — TECH ZONE STORE
+            <div className="w-full flex items-center justify-center gap-1">
+              {showLogo && (
+                <img
+                  src={logoUrl}
+                  alt="TZS"
+                  className="h-4 w-auto max-w-[30px] object-contain shrink-0"
+                />
+              )}
+              <div className="flex-1 min-w-0 text-center">
+                {showShop && (
+                  <div className="text-[7px] font-extrabold text-slate-800 leading-none truncate">
+                    TZS — TECH ZONE STORE
+                  </div>
+                )}
+                <div className="text-[9px] font-extrabold text-slate-900 truncate leading-tight">
+                  {product.name}
+                </div>
               </div>
-            )}
-            <div className="text-[9px] font-extrabold text-slate-900 truncate w-full px-1 leading-tight mt-0.5">
-              {product.name}
             </div>
-            {barcodeUrl && <img src={barcodeUrl} alt={product.barcode} className="max-w-full" />}
-            {showPrice && (
-              <div className="text-[9px] font-black text-slate-900 leading-none tabular-nums">
-                {formatPrimaryMoney(product.price, primaryCurrency, exchangeRate)} |{' '}
-                {formatSecondaryMoney(product.price, primaryCurrency, exchangeRate)}
+            {barcodeUrl && (
+              <img
+                src={barcodeUrl}
+                alt={product.barcode}
+                className="max-w-full"
+                style={{ maxHeight: `${Math.round(safeH * (priceText ? 1.75 : 2.15))}px` }}
+              />
+            )}
+            {priceText && (
+              <div className="text-[8.5px] font-black text-slate-900 leading-none tabular-nums">
+                {priceText}
               </div>
             )}
           </div>
         </div>
 
-        <div className="flex items-center justify-center gap-4 text-xs">
-          <label className="flex items-center gap-1.5 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={showPrice}
-              onChange={(e) => setShowPrice(e.target.checked)}
-              className="accent-purple-600"
-            />
-            <span>إظهار السعر</span>
-          </label>
-          <label className="flex items-center gap-1.5 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={showShop}
-              onChange={(e) => setShowShop(e.target.checked)}
-              className="accent-purple-600"
-            />
-            <span>اسم المحل</span>
-          </label>
+        <div className="space-y-2 text-xs">
+          <div className="grid grid-cols-4 gap-1 bg-slate-100 p-1 rounded-xl">
+            {PRICE_MODES.map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                onClick={() => setPriceMode(m.id)}
+                className={`py-1.5 px-1 rounded-lg font-bold text-[11px] transition cursor-pointer ${
+                  priceMode === m.id
+                    ? 'bg-[#151942] text-white shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {m.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex items-center justify-center gap-5 pt-0.5">
+            <label className="flex items-center gap-1.5 cursor-pointer font-bold">
+              <input
+                type="checkbox"
+                checked={showLogo}
+                onChange={(e) => setShowLogo(e.target.checked)}
+                className="accent-purple-600"
+              />
+              <span>إظهار اللوغو (Logo)</span>
+            </label>
+            <label className="flex items-center gap-1.5 cursor-pointer font-bold">
+              <input
+                type="checkbox"
+                checked={showShop}
+                onChange={(e) => setShowShop(e.target.checked)}
+                className="accent-purple-600"
+              />
+              <span>اسم المحل</span>
+            </label>
+          </div>
         </div>
 
         <button
@@ -172,8 +260,9 @@ export const BarcodeLabelModal: React.FC<BarcodeLabelModalProps> = ({
               wMm: safeW,
               hMm: safeH,
               copies,
-              showPrice,
+              priceMode,
               showShop,
+              showLogo,
             });
             onClose();
           }}

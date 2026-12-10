@@ -7,6 +7,7 @@ import {
   isRepairAlreadyBilled,
   normalizePhoneForWhatsApp,
 } from '../../utils/helpers';
+import { buildPatternLockSvg, parsePatternPoints } from '../../utils/patternLock';
 
 interface RepairsViewProps {
   state: StoreState;
@@ -211,17 +212,27 @@ export const RepairsView: React.FC<RepairsViewProps> = ({
                   )}
 
                   {(r.passcode || r.pattern) && (
-                    <div className="flex flex-wrap gap-2 mt-1.5 text-[11px] text-slate-600">
-                      {r.passcode && (
-                        <span>
-                          PIN: <strong className="font-mono">{r.passcode}</strong>
-                        </span>
-                      )}
-                      {r.passcode && r.pattern && <span className="text-slate-300">·</span>}
-                      {r.pattern && (
-                        <span>
-                          نقش: <strong className="font-mono">{r.pattern}</strong>
-                        </span>
+                    <div className="flex items-center justify-between gap-2 mt-1.5 bg-slate-50/70 border border-slate-100 rounded-lg px-2 py-1.5 text-[11px] text-slate-600">
+                      <div className="flex flex-wrap items-center gap-2">
+                        {r.passcode && (
+                          <span>
+                            PIN: <strong className="font-mono text-[#151942]">{r.passcode}</strong>
+                          </span>
+                        )}
+                        {r.passcode && r.pattern && <span className="text-slate-300">·</span>}
+                        {r.pattern && (
+                          <span>
+                            نقش: <strong className="font-mono text-purple-700" dir="ltr">{r.pattern}</strong>
+                          </span>
+                        )}
+                      </div>
+                      {parsePatternPoints(r.pattern).length > 0 && (
+                        <div
+                          className="shrink-0 rounded overflow-hidden"
+                          dangerouslySetInnerHTML={{
+                            __html: buildPatternLockSvg(r.pattern, 38, '#151942'),
+                          }}
+                        />
                       )}
                     </div>
                   )}

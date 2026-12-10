@@ -23,6 +23,7 @@ const MIME_TYPES = {
 
 let mainWindow = null;
 let staticServer = null;
+let staticPort = 47890;
 let rawWorker = null;
 let rawJobSeq = 1;
 const rawPending = new Map();
@@ -48,7 +49,7 @@ function getDistRoot() {
 }
 
 function startStaticServer() {
-  return new Promise((resolve, reject) => {
+  return new Promise((resolve) => {
     const distRoot = getDistRoot();
     const server = http.createServer((req, res) => {
       try {
@@ -82,12 +83,14 @@ function startStaticServer() {
       // Fallback to OS-assigned free port if 47890 is already in use
       server.listen(0, '127.0.0.1', () => {
         const addr = server.address();
+        staticPort = addr.port;
         resolve({ server, port: addr.port });
       });
     });
 
     server.listen(47890, '127.0.0.1', () => {
       const addr = server.address();
+      staticPort = addr.port;
       resolve({ server, port: addr.port });
     });
 
@@ -245,17 +248,22 @@ function printRawWindows({ printerName, base64Data, jobName }) {
   });
 }
 
-async function printSilentHtmlWindow({ printerName, html, mode, wMm = 40, hMm = 25 }) {
+function buildPrintHtmlDoc({ html, mode, wMm = 40, hMm = 25, rasterWidthPx = 576 }) {
   const isSticker = mode === 'sticker';
+  const isRaster = mode === 'escpos-raster';
   const pageSizeCss = isSticker ? `${wMm}mm ${hMm}mm` : '80mm auto';
   const containerCss = isSticker
     ? `width: ${wMm}mm; margin: 0; padding: 0;`
+    : isRaster
+    ? `width: ${rasterWidthPx}px; margin: 0; padding: 6px 10px 10px 10px;`
     : `width: 66mm; margin: 0 auto; padding: 0 3.5mm 3mm 1.5mm;`;
+  const innerZoom = isRaster ? 'zoom: 2.1;' : '';
 
-  const fullDoc = `<!DOCTYPE html>
+  return `<!DOCTYPE html>
 <html dir="rtl" lang="ar">
 <head>
 <meta charset="UTF-8" />
+<base href="http://127.0.0.1:${staticPort}/" />
 <style>
   @page { size: ${pageSizeCss}; margin: 0 !important; }
   html, body {
@@ -268,7 +276,7 @@ async function printSilentHtmlWindow({ printerName, html, mode, wMm = 40, hMm = 
     -webkit-print-color-adjust: exact;
     print-color-adjust: exact;
   }
-  .print-wrap { ${containerCss} box-sizing: border-box; direction: rtl; overflow-x: hidden; }
+  .print-wrap { ${containerCss} box-sizing: border-box; direction: rtl; overflow-x: hidden; ${innerZoom} }
   .thermal-logo-crisp { image-rendering: pixelated; image-rendering: crisp-edges; }
   .cut-line { border-top: 1.5px dashed #000; margin: 10px 0 8px 0; padding-top: 4px; text-align: center; font-size: 10px; font-weight: 800; }
   .sticker-page {
@@ -290,11 +298,152 @@ async function printSilentHtmlWindow({ printerName, html, mode, wMm = 40, hMm = 
 </head>
 <body><div class="print-wrap">${html}</div></body>
 </html>`;
+}
+
+function bgraBitmapToEscPos(bitmapBuf, width, height) {
+  // Trim trailing all-white lines so paper cuts right below footer
+  let effectiveH = height;
+  const rowStride = width * 4;
+  while (effectiveH > 32) {
+    const rowStart = (effectiveH - 1) * rowStride;
+    let hasBlack = false;
+    for (let x = 0; x < width; x++) {
+      const o = rowStart + x * 4;
+      const b = bitmapBuf[o];
+      const g = bitmapBuf[o + 1];
+      const r = bitmapBuf[o + 2];
+      const a = bitmapBuf[o + 3];
+      const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+      if (a > 80 && lum < 175) {
+        hasBlack = true;
+        break;
+      }
+    }
+    if (hasBlack) break;
+    effectiveH--;
+  }
+  effectiveH = Math.min(height, effectiveH + 12);
+
+  const bytesPerRow = Math.ceil(width / 8);
+  const chunks = [0x1b, 0x40]; // ESC @ Initialize
+  const sliceHeight = 256;
+
+  for (let yStart = 0; yStart < effectiveH; yStart += sliceHeight) {
+    const sliceH = Math.min(sliceHeight, effectiveH - yStart);
+    const xL = bytesPerRow & 0xff;
+    const xH = (bytesPerRow >> 8) & 0xff;
+    const yL = sliceH & 0xff;
+    const yH = (sliceH >> 8) & 0xff;
+    chunks.push(0x1d, 0x76, 0x30, 0x00, xL, xH, yL, yH);
+
+    for (let row = 0; row < sliceH; row++) {
+      const y = yStart + row;
+      const rowOffset = y * rowStride;
+      for (let byteIdx = 0; byteIdx < bytesPerRow; byteIdx++) {
+        let byteVal = 0;
+        for (let bit = 0; bit < 8; bit++) {
+          const x = byteIdx * 8 + bit;
+          if (x < width) {
+            const o = rowOffset + x * 4;
+            const b = bitmapBuf[o];
+            const g = bitmapBuf[o + 1];
+            const r = bitmapBuf[o + 2];
+            const a = bitmapBuf[o + 3];
+            const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+            if (a > 80 && lum < 172) {
+              byteVal |= 1 << (7 - bit);
+            }
+          }
+        }
+        chunks.push(byteVal);
+      }
+    }
+  }
+
+  // Feed 5 lines + Partial/Full Paper Cut (GS V 66 0)
+  chunks.push(0x1b, 0x64, 0x05);
+  chunks.push(0x1d, 0x56, 0x42, 0x00);
+  return Buffer.from(chunks);
+}
+
+async function printEscPosHtmlWindow({ printerName, html, paperWidthPx = 576, jobName = 'TZS-Receipt' }) {
+  const safeW = paperWidthPx === 512 ? 512 : 576;
+  const fullDoc = buildPrintHtmlDoc({ html, mode: 'escpos-raster', rasterWidthPx: safeW });
+
+  const capWin = new BrowserWindow({
+    show: false,
+    useContentSize: true,
+    enableLargerThanScreen: true,
+    width: safeW,
+    height: 900,
+    backgroundColor: '#ffffff',
+    webPreferences: {
+      sandbox: false,
+      contextIsolation: true,
+    },
+  });
+
+  try {
+    await capWin.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(fullDoc)}`);
+    const measuredH = await capWin.webContents.executeJavaScript(`
+      (async () => {
+        if (document.fonts && document.fonts.ready) { try { await document.fonts.ready; } catch {} }
+        const imgs = Array.from(document.querySelectorAll('img'));
+        await Promise.all(imgs.map((img) => {
+          if (img.complete && img.naturalWidth > 0) return img.decode ? img.decode().catch(() => {}) : Promise.resolve();
+          return new Promise((r) => { img.onload = r; img.onerror = r; });
+        }));
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        return Math.max(80, Math.min(3800, Math.ceil(document.body.scrollHeight || 400)));
+      })()
+    `);
+
+    capWin.setContentSize(safeW, measuredH);
+    await new Promise((r) => setTimeout(r, 90));
+
+    const nativeImg = await capWin.webContents.capturePage({
+      x: 0,
+      y: 0,
+      width: safeW,
+      height: measuredH,
+    });
+    const sz = nativeImg.getSize();
+    const bitmap = nativeImg.toBitmap();
+    if (!capWin.isDestroyed()) capWin.close();
+
+    if (!bitmap || bitmap.length < sz.width * sz.height * 4) {
+      return { ok: false, error: 'تعذر تحويل الفاتورة لصورة حرارية ESC/POS.' };
+    }
+
+    const escPosBuf = bgraBitmapToEscPos(bitmap, sz.width, sz.height);
+    return await printRawWindows({
+      printerName,
+      base64Data: escPosBuf.toString('base64'),
+      jobName,
+    });
+  } catch (err) {
+    if (!capWin.isDestroyed()) capWin.close();
+    return { ok: false, error: err instanceof Error ? err.message : 'ESC/POS capture error' };
+  }
+}
+
+function runSilentPrintAttempt(printWin, options) {
+  return new Promise((resolve) => {
+    printWin.webContents.print(options, (success, failureReason) => {
+      resolve({ ok: Boolean(success), error: failureReason || '' });
+    });
+  });
+}
+
+async function printSilentHtmlWindow({ printerName, html, mode, wMm = 40, hMm = 25 }) {
+  const isSticker = mode === 'sticker';
+  const fullDoc = buildPrintHtmlDoc({ html, mode, wMm, hMm });
 
   const printWin = new BrowserWindow({
     show: false,
     width: isSticker ? 280 : 380,
     height: isSticker ? 220 : 800,
+    backgroundColor: '#ffffff',
     webPreferences: {
       sandbox: false,
       contextIsolation: true,
@@ -303,7 +452,7 @@ async function printSilentHtmlWindow({ printerName, html, mode, wMm = 40, hMm = 
 
   try {
     await printWin.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(fullDoc)}`);
-    const measuredHeightPx = await printWin.webContents.executeJavaScript(`
+    await printWin.webContents.executeJavaScript(`
       (async () => {
         if (document.fonts && document.fonts.ready) { try { await document.fonts.ready; } catch {} }
         const imgs = Array.from(document.querySelectorAll('img'));
@@ -311,35 +460,70 @@ async function printSilentHtmlWindow({ printerName, html, mode, wMm = 40, hMm = 
           if (img.complete && img.naturalWidth > 0) return img.decode ? img.decode().catch(() => {}) : Promise.resolve();
           return new Promise((r) => { img.onload = r; img.onerror = r; });
         }));
-        return Math.ceil(document.body.scrollHeight || 400);
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        return true;
       })()
     `);
+    await new Promise((r) => setTimeout(r, 80));
 
-    const pageSize = isSticker
-      ? {
-          width: Math.max(20000, Math.round(wMm * 1000)),
-          height: Math.max(15000, Math.round(hMm * 1000)),
-        }
-      : {
-          width: 78000,
-          height: Math.max(85000, Math.min(2000000, Math.ceil(Number(measuredHeightPx || 400) * 264.58) + 8000)),
-        };
-
-    return await new Promise((resolve) => {
-      printWin.webContents.print(
-        {
+    if (isSticker) {
+      const pageSize = {
+        width: Math.max(20000, Math.round(wMm * 1000)),
+        height: Math.max(15000, Math.round(hMm * 1000)),
+      };
+      let res = await runSilentPrintAttempt(printWin, {
+        silent: true,
+        printBackground: true,
+        deviceName: printerName,
+        margins: { marginType: 'none' },
+        pageSize,
+      });
+      if (!res.ok) {
+        res = await runSilentPrintAttempt(printWin, {
           silent: true,
           printBackground: true,
           deviceName: printerName,
-          margins: { marginType: 'none' },
-          pageSize,
-        },
-        (success, failureReason) => {
-          if (!printWin.isDestroyed()) printWin.close();
-          resolve(success ? { ok: true } : { ok: false, error: failureReason || 'Print failed' });
-        }
-      );
+        });
+      }
+      if (!printWin.isDestroyed()) printWin.close();
+      return res.ok ? { ok: true } : { ok: false, error: res.error || 'Sticker print failed' };
+    }
+
+    // For 80mm thermal receipt rolls (e.g. BIXOLON SRP-E300):
+    // Do NOT force an arbitrary micron pageSize which Windows thermal drivers reject;
+    // let the driver use its registered 80mm roll paper form.
+    let res = await runSilentPrintAttempt(printWin, {
+      silent: true,
+      printBackground: true,
+      deviceName: printerName,
+      margins: { marginType: 'none' },
     });
+
+    if (!res.ok) {
+      res = await runSilentPrintAttempt(printWin, {
+        silent: true,
+        printBackground: true,
+        deviceName: printerName,
+      });
+    }
+
+    if (!printWin.isDestroyed()) printWin.close();
+    if (res.ok) {
+      return { ok: true };
+    }
+
+    // Automatic resilient fallback inside Windows EXE: render 576px receipt to native ESC/POS bitmap -> RAW spooler
+    const rawFallback = await printEscPosHtmlWindow({
+      printerName,
+      html,
+      paperWidthPx: 576,
+      jobName: 'TZS-Receipt-Fallback',
+    });
+    if (rawFallback.ok) {
+      return { ok: true };
+    }
+
+    return { ok: false, error: res.error || rawFallback.error || 'Silent receipt print failed' };
   } catch (err) {
     if (!printWin.isDestroyed()) printWin.close();
     return { ok: false, error: err instanceof Error ? err.message : 'Silent print error' };
@@ -402,6 +586,10 @@ ipcMain.handle('tzs:print-raw', async (_event, params) => {
 
 ipcMain.handle('tzs:print-silent-html', async (_event, params) => {
   return printSilentHtmlWindow(params);
+});
+
+ipcMain.handle('tzs:print-escpos-html', async (_event, params) => {
+  return printEscPosHtmlWindow(params);
 });
 
 app.whenReady().then(() => {

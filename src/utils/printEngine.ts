@@ -1,8 +1,15 @@
-import type { CurrencyCode, DailyStats, Invoice, Product, RepairOrder, StoreState } from '../types';
+import type {
+  CurrencyCode,
+  DailyStats,
+  Invoice,
+  Product,
+  ReceiptConfig,
+  RepairOrder,
+  StickerPriceMode,
+  StoreState,
+} from '../types';
 import {
   escHtml,
-  formatPrimaryMoney,
-  formatSecondaryMoney,
   formatSyp,
   formatUsd,
   generateThermalBarcodeDataUrl,
@@ -11,14 +18,17 @@ import {
   sanitizeSafeImageSrc,
 } from './helpers';
 import { getThermalLogoUrl, TZS_THERMAL_LOGO } from './logoProcessor';
+import { buildPatternLockSvg, parsePatternPoints } from './patternLock';
 import {
   buildZebraBatchZpl,
   buildZebraCalibrateZpl,
   buildZebraDeviceZpl,
   buildZebraProductZpl,
+  formatStickerPriceText,
   htmlToEscPosBytes,
   isDesktopExeApp,
   loadPrinterBridgeConfig,
+  sendEscPosHtmlToDesktop,
   sendRawToBridge,
   sendSilentHtmlToDesktop,
 } from './printerBridge';
@@ -199,10 +209,16 @@ export function buildRepairTicketHtml(rep: RepairOrder, state: StoreState): stri
           <span>${escHtml(rep.id)}</span>
           <span>${escHtml(rep.custName)}</span>
         </div>
-        <div style="font-weight:800; margin-top:2px;">${escHtml(rep.device)}</div>
-        <div>العطل: ${escHtml(rep.issue)}</div>
-        ${rep.accessories ? `<div>ملحقات: ${escHtml(rep.accessories)}</div>` : ''}
-        <div><strong>القفل:</strong> ${rep.passcode ? `PIN: ${escHtml(rep.passcode)}` : ''} ${rep.pattern ? `نقش: ${escHtml(rep.pattern)}` : !rep.passcode ? 'بدون قفل' : ''}</div>
+        <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:6px; margin-top:3px;">
+          <div style="flex:1; min-width:0;">
+            <div style="font-weight:800;">${escHtml(rep.device)}</div>
+            ${rep.custPhone ? `<div>هاتف: <span dir="ltr">${escHtml(rep.custPhone)}</span></div>` : ''}
+            <div>العطل: ${escHtml(rep.issue)}</div>
+            ${rep.accessories ? `<div>ملحقات: ${escHtml(rep.accessories)}</div>` : ''}
+            <div><strong>القفل:</strong> ${rep.passcode ? `PIN: ${escHtml(rep.passcode)}` : ''} ${rep.pattern ? `نقش: <span dir="ltr">${escHtml(rep.pattern)}</span>` : !rep.passcode ? 'بدون قفل' : ''}</div>
+          </div>
+          ${parsePatternPoints(rep.pattern).length > 0 ? `<div style="flex-shrink:0;">${buildPatternLockSvg(rep.pattern, 56)}</div>` : ''}
+        </div>
       </div>
     </div>
   `;
@@ -260,12 +276,22 @@ export function buildZebraStickersHtml(
   wMm: number,
   hMm: number,
   copies: number,
-  showPrice: boolean,
+  priceMode: StickerPriceMode | boolean,
   showShop: boolean,
   exchangeRate: number,
-  primaryCurrency: CurrencyCode = 'SYP'
+  primaryCurrency: CurrencyCode = 'SYP',
+  showLogo = false,
+  logoDataUrl?: string
 ): string {
-  const barHeight = Math.max(18, Math.round(hMm * 1.0));
+  const effectivePriceMode: StickerPriceMode =
+    typeof priceMode === 'boolean' ? (priceMode ? 'both' : 'none') : priceMode;
+  const priceText = formatStickerPriceText(
+    prod.price,
+    effectivePriceMode,
+    primaryCurrency,
+    exchangeRate
+  );
+  const barHeight = Math.max(18, Math.round(hMm * (priceText ? 1.0 : 1.2)));
   const barWidth = wMm <= 42 ? 1.25 : 1.65;
   const barcodeUrl = generateThermalBarcodeDataUrl(prod.barcode, {
     width: barWidth,
@@ -275,12 +301,19 @@ export function buildZebraStickersHtml(
   });
 
   const safeH = Math.max(12, Number((hMm - 0.6).toFixed(2)));
+  const safeLogoSrc = sanitizeSafeImageSrc(logoDataUrl || TZS_THERMAL_LOGO, TZS_THERMAL_LOGO);
+
   const single = `
     <div class="sticker-page" style="width:${wMm}mm; height:${safeH}mm; padding:0.7mm; color:#000; background:#fff;">
-      ${showShop ? `<div style="font-size:6.5px; font-weight:900; line-height:1;">TZS — TECH ZONE STORE</div>` : ''}
-      <div style="font-size:8px; font-weight:800; line-height:1.05; max-width:100%; overflow:hidden; white-space:nowrap; text-overflow:ellipsis;">${escHtml(prod.name)}</div>
-      ${barcodeUrl ? `<img src="${barcodeUrl}" style="max-width:94%; max-height:${Math.round(hMm * 0.48)}mm; margin:0.5px 0;" alt="Barcode" />` : ''}
-      ${showPrice ? `<div style="font-size:8px; font-weight:900; line-height:1;">${escHtml(formatPrimaryMoney(prod.price, primaryCurrency, exchangeRate))} | ${escHtml(formatSecondaryMoney(prod.price, primaryCurrency, exchangeRate))}</div>` : ''}
+      <div style="width:100%; display:flex; align-items:center; justify-content:center; gap:1.5mm;">
+        ${showLogo ? `<img src="${escHtml(safeLogoSrc)}" class="thermal-logo-crisp" style="height:${showShop ? '5.2mm' : '4.2mm'}; width:auto; max-width:9mm; object-fit:contain; flex-shrink:0;" alt="Logo" />` : ''}
+        <div style="flex:1; min-width:0; text-align:center;">
+          ${showShop ? `<div style="font-size:6.5px; font-weight:900; line-height:1;">TZS — TECH ZONE STORE</div>` : ''}
+          <div style="font-size:8px; font-weight:800; line-height:1.05; max-width:100%; overflow:hidden; white-space:nowrap; text-overflow:ellipsis;">${escHtml(prod.name)}</div>
+        </div>
+      </div>
+      ${barcodeUrl ? `<img src="${barcodeUrl}" style="max-width:94%; max-height:${Math.round(hMm * (priceText ? 0.46 : 0.56))}mm; margin:0.5px 0;" alt="Barcode" />` : ''}
+      ${priceText ? `<div style="font-size:8px; font-weight:900; line-height:1;">${escHtml(priceText)}</div>` : ''}
     </div>
   `;
   return single.repeat(copies);
@@ -290,11 +323,16 @@ export function buildZebraBatchStickersHtml(params: {
   items: { product: Product; copies: number }[];
   wMm: number;
   hMm: number;
-  showPrice: boolean;
+  priceMode?: StickerPriceMode;
+  showPrice?: boolean;
   showShop: boolean;
+  showLogo?: boolean;
+  logoDataUrl?: string;
   exchangeRate: number;
   primaryCurrency: CurrencyCode;
 }): string {
+  const mode: StickerPriceMode =
+    params.priceMode ?? (params.showPrice === false ? 'none' : 'both');
   return params.items
     .filter((it) => it.copies > 0)
     .map((it) =>
@@ -303,27 +341,57 @@ export function buildZebraBatchStickersHtml(params: {
         params.wMm,
         params.hMm,
         it.copies,
-        params.showPrice,
+        mode,
         params.showShop,
         params.exchangeRate,
-        params.primaryCurrency
+        params.primaryCurrency,
+        Boolean(params.showLogo),
+        params.logoDataUrl
       )
     )
     .join('');
 }
 
-export function buildZebraDeviceStickerHtml(rep: RepairOrder, wMm: number, hMm: number): string {
+export function buildZebraDeviceStickerHtml(
+  rep: RepairOrder,
+  wMm: number,
+  hMm: number,
+  opts?: { showLogo?: boolean; logoDataUrl?: string }
+): string {
   const safeH = Math.max(12, Number((hMm - 0.6).toFixed(2)));
+  const showLogo = opts?.showLogo !== false;
+  const safeLogoSrc = sanitizeSafeImageSrc(opts?.logoDataUrl || TZS_THERMAL_LOGO, TZS_THERMAL_LOGO);
+  const hasPattern = parsePatternPoints(rep.pattern).length > 0;
+  const patSizePx = Math.max(42, Math.min(54, Math.round(hMm * 2.0)));
+
   return `
-    <div class="sticker-page" style="width:${wMm}mm; height:${safeH}mm; padding:1.2mm; border:1px solid #000; text-align:right; align-items:stretch; color:#000; background:#fff;">
-      <div style="display:flex; justify-content:space-between; font-size:8px; font-weight:900; border-bottom:1px solid #000; line-height:1.1;">
-        <span>${escHtml(rep.id)}</span>
-        <span>${escHtml(rep.custName)}</span>
+    <div class="sticker-page" style="width:${wMm}mm; height:${safeH}mm; padding:1mm; border:1px solid #000; text-align:right; align-items:stretch; justify-content:flex-start; color:#000; background:#fff;">
+      <div style="display:flex; align-items:center; justify-content:space-between; gap:1mm; font-size:7.5px; font-weight:900; border-bottom:1px solid #000; padding-bottom:0.5mm; line-height:1.1;">
+        <div style="display:flex; align-items:center; gap:1mm; min-width:0;">
+          ${showLogo ? `<img src="${escHtml(safeLogoSrc)}" class="thermal-logo-crisp" style="height:3.2mm; width:auto; max-width:7mm; object-fit:contain; flex-shrink:0;" alt="Logo" />` : ''}
+          <span style="overflow:hidden; white-space:nowrap; text-overflow:ellipsis;">${escHtml(rep.custName)}</span>
+        </div>
+        <span dir="ltr" style="flex-shrink:0;">${escHtml(rep.id)}</span>
       </div>
-      <div style="font-size:8.5px; font-weight:800; margin-top:1px; line-height:1.1;">${escHtml(rep.device)}</div>
-      <div style="font-size:7.5px; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; line-height:1.1;">${escHtml(rep.issue)}</div>
-      <div style="font-size:7.5px; font-weight:900; margin-top:auto; line-height:1.1;">
-        ${rep.passcode ? `PIN:${escHtml(rep.passcode)}` : ''} ${rep.pattern ? `نقش:${escHtml(rep.pattern)}` : ''}
+      <div style="flex:1; display:flex; align-items:stretch; justify-content:space-between; gap:1.2mm; margin-top:0.8mm; min-height:0;">
+        <div style="flex:1; min-width:0; display:flex; flex-direction:column; justify-content:space-between; text-align:right;">
+          <div>
+            ${rep.custPhone ? `<div style="font-size:7px; font-weight:900; line-height:1.1;" dir="ltr">${escHtml(rep.custPhone)}</div>` : ''}
+            <div style="font-size:8px; font-weight:900; line-height:1.1; margin-top:0.4mm; overflow:hidden; white-space:nowrap; text-overflow:ellipsis;">${escHtml(rep.device)}</div>
+            <div style="font-size:7px; line-height:1.15; margin-top:0.4mm; overflow:hidden; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical;">${escHtml(rep.issue)}</div>
+          </div>
+          <div style="font-size:7.5px; font-weight:900; line-height:1.1;">
+            ${rep.passcode ? `PIN: <span dir="ltr">${escHtml(rep.passcode)}</span>` : !hasPattern ? 'بدون قفل' : ''}
+          </div>
+        </div>
+        ${
+          hasPattern
+            ? `<div style="flex-shrink:0; display:flex; flex-direction:column; align-items:center; justify-content:center;">
+                ${buildPatternLockSvg(rep.pattern, patSizePx)}
+                <div style="font-size:6px; font-family:monospace; font-weight:800; line-height:1; margin-top:0.4mm;" dir="ltr">${escHtml(rep.pattern)}</div>
+              </div>`
+            : ''
+        }
       </div>
     </div>
   `;
@@ -385,7 +453,21 @@ async function route80mmHtml(html: string, jobName: string): Promise<SmartPrintR
   const bridge = loadPrinterBridgeConfig();
   if (bridge.enabled && bridge.receiptPrinterName) {
     try {
-      if (isDesktopExeApp() && bridge.receiptMode !== 'escpos') {
+      if (isDesktopExeApp()) {
+        if (bridge.receiptMode === 'escpos') {
+          const escRes = await sendEscPosHtmlToDesktop({
+            printerName: bridge.receiptPrinterName,
+            html,
+            paperWidthPx: bridge.receiptWidthPx || 576,
+            jobName,
+          });
+          if (escRes.ok) {
+            return { route: 'bridge', printer: bridge.receiptPrinterName };
+          }
+          await triggerPrintWithSize(html, '80mm auto', '66mm');
+          return { route: 'browser-fallback', error: escRes.error };
+        }
+
         const res = await sendSilentHtmlToDesktop({
           printerName: bridge.receiptPrinterName,
           html,
@@ -462,22 +544,31 @@ export async function smartPrintProductStickers(params: {
   wMm: number;
   hMm: number;
   copies: number;
-  showPrice: boolean;
+  priceMode?: StickerPriceMode;
+  showPrice?: boolean;
   showShop: boolean;
+  showLogo?: boolean;
+  receiptCfg?: ReceiptConfig;
   exchangeRate: number;
   primaryCurrency: CurrencyCode;
 }): Promise<SmartPrintResult> {
   const bridge = loadPrinterBridgeConfig();
+  const logoDataUrl = params.receiptCfg ? getThermalLogoUrl(params.receiptCfg) : TZS_THERMAL_LOGO;
+  const priceMode: StickerPriceMode =
+    params.priceMode ?? (params.showPrice === false ? 'none' : 'both');
+
   const buildFallbackHtml = () =>
     buildZebraStickersHtml(
       params.product,
       params.wMm,
       params.hMm,
       params.copies,
-      params.showPrice,
+      priceMode,
       params.showShop,
       params.exchangeRate,
-      params.primaryCurrency
+      params.primaryCurrency,
+      Boolean(params.showLogo),
+      logoDataUrl
     );
 
   if (bridge.enabled && bridge.stickerPrinterName) {
@@ -501,7 +592,12 @@ export async function smartPrintProductStickers(params: {
         return { route: 'browser-fallback', error: res.error };
       }
 
-      const zpl = buildZebraProductZpl({ ...params, bridgeCfg: bridge });
+      const zpl = await buildZebraProductZpl({
+        ...params,
+        priceMode,
+        logoDataUrl,
+        bridgeCfg: bridge,
+      });
       const rawBytes = new TextEncoder().encode(zpl);
       const res = await sendRawToBridge({
         printerName: bridge.stickerPrinterName,
@@ -543,16 +639,23 @@ export async function smartPrintBatchStickers(params: {
   items: { product: Product; copies: number }[];
   wMm: number;
   hMm: number;
-  showPrice: boolean;
+  priceMode?: StickerPriceMode;
+  showPrice?: boolean;
   showShop: boolean;
+  showLogo?: boolean;
+  receiptCfg?: ReceiptConfig;
   exchangeRate: number;
   primaryCurrency: CurrencyCode;
 }): Promise<SmartPrintResult> {
   const bridge = loadPrinterBridgeConfig();
+  const logoDataUrl = params.receiptCfg ? getThermalLogoUrl(params.receiptCfg) : TZS_THERMAL_LOGO;
+  const priceMode: StickerPriceMode =
+    params.priceMode ?? (params.showPrice === false ? 'none' : 'both');
+
   if (bridge.enabled && bridge.stickerPrinterName) {
     try {
       if (isDesktopExeApp() && bridge.zebraMode === 'driver') {
-        const html = buildZebraBatchStickersHtml(params);
+        const html = buildZebraBatchStickersHtml({ ...params, priceMode, logoDataUrl });
         const res = await sendSilentHtmlToDesktop({
           printerName: bridge.stickerPrinterName,
           html,
@@ -567,7 +670,12 @@ export async function smartPrintBatchStickers(params: {
         return { route: 'browser-fallback', error: res.error };
       }
 
-      const zpl = buildZebraBatchZpl({ ...params, bridgeCfg: bridge });
+      const zpl = await buildZebraBatchZpl({
+        ...params,
+        priceMode,
+        logoDataUrl,
+        bridgeCfg: bridge,
+      });
       const rawBytes = new TextEncoder().encode(zpl);
       const res = await sendRawToBridge({
         printerName: bridge.stickerPrinterName,
@@ -578,11 +686,11 @@ export async function smartPrintBatchStickers(params: {
       if (res.ok) {
         return { route: 'bridge', printer: bridge.stickerPrinterName };
       }
-      const html = buildZebraBatchStickersHtml(params);
+      const html = buildZebraBatchStickersHtml({ ...params, priceMode, logoDataUrl });
       await triggerPrintWithSize(html, `${params.wMm}mm ${params.hMm}mm`, `${params.wMm}mm`);
       return { route: 'browser-fallback', error: res.error };
     } catch (err) {
-      const html = buildZebraBatchStickersHtml(params);
+      const html = buildZebraBatchStickersHtml({ ...params, priceMode, logoDataUrl });
       await triggerPrintWithSize(html, `${params.wMm}mm ${params.hMm}mm`, `${params.wMm}mm`);
       return {
         route: 'browser-fallback',
@@ -591,7 +699,7 @@ export async function smartPrintBatchStickers(params: {
     }
   }
 
-  const html = buildZebraBatchStickersHtml(params);
+  const html = buildZebraBatchStickersHtml({ ...params, priceMode, logoDataUrl });
   await triggerPrintWithSize(html, `${params.wMm}mm ${params.hMm}mm`, `${params.wMm}mm`);
   return { route: 'browser' };
 }
@@ -599,13 +707,17 @@ export async function smartPrintBatchStickers(params: {
 export async function smartPrintDeviceSticker(
   rep: RepairOrder,
   wMm: number,
-  hMm: number
+  hMm: number,
+  receiptCfg?: ReceiptConfig
 ): Promise<SmartPrintResult> {
   const bridge = loadPrinterBridgeConfig();
+  const showLogo = receiptCfg ? receiptCfg.showLogo !== false : true;
+  const logoDataUrl = receiptCfg ? getThermalLogoUrl(receiptCfg) : TZS_THERMAL_LOGO;
+
   if (bridge.enabled && bridge.stickerPrinterName) {
     try {
       if (isDesktopExeApp() && bridge.zebraMode === 'driver') {
-        const html = buildZebraDeviceStickerHtml(rep, wMm, hMm);
+        const html = buildZebraDeviceStickerHtml(rep, wMm, hMm, { showLogo, logoDataUrl });
         const res = await sendSilentHtmlToDesktop({
           printerName: bridge.stickerPrinterName,
           html,
@@ -620,7 +732,14 @@ export async function smartPrintDeviceSticker(
         return { route: 'browser-fallback', error: res.error };
       }
 
-      const zpl = buildZebraDeviceZpl({ repair: rep, wMm, hMm, bridgeCfg: bridge });
+      const zpl = await buildZebraDeviceZpl({
+        repair: rep,
+        wMm,
+        hMm,
+        showLogo,
+        logoDataUrl,
+        bridgeCfg: bridge,
+      });
       const rawBytes = new TextEncoder().encode(zpl);
       const res = await sendRawToBridge({
         printerName: bridge.stickerPrinterName,
@@ -631,11 +750,11 @@ export async function smartPrintDeviceSticker(
       if (res.ok) {
         return { route: 'bridge', printer: bridge.stickerPrinterName };
       }
-      const html = buildZebraDeviceStickerHtml(rep, wMm, hMm);
+      const html = buildZebraDeviceStickerHtml(rep, wMm, hMm, { showLogo, logoDataUrl });
       await triggerPrintWithSize(html, `${wMm}mm ${hMm}mm`, `${wMm}mm`);
       return { route: 'browser-fallback', error: res.error };
     } catch (err) {
-      const html = buildZebraDeviceStickerHtml(rep, wMm, hMm);
+      const html = buildZebraDeviceStickerHtml(rep, wMm, hMm, { showLogo, logoDataUrl });
       await triggerPrintWithSize(html, `${wMm}mm ${hMm}mm`, `${wMm}mm`);
       return {
         route: 'browser-fallback',
@@ -644,7 +763,7 @@ export async function smartPrintDeviceSticker(
     }
   }
 
-  const html = buildZebraDeviceStickerHtml(rep, wMm, hMm);
+  const html = buildZebraDeviceStickerHtml(rep, wMm, hMm, { showLogo, logoDataUrl });
   await triggerPrintWithSize(html, `${wMm}mm ${hMm}mm`, `${wMm}mm`);
   return { route: 'browser' };
 }

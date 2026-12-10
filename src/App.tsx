@@ -40,6 +40,7 @@ import type {
   ShiftRecord,
   StaffRole,
   StaffUser,
+  StickerPriceMode,
   StoreState,
   TabId,
   TeamInvite,
@@ -84,6 +85,7 @@ import {
   normalizeBarcode,
   toLocalDateStr,
 } from './utils/helpers';
+import { isDesktopExeApp } from './utils/printerBridge';
 import {
   smartPrintBatchStickers,
   smartPrintDeviceSticker,
@@ -214,7 +216,12 @@ export default function App() {
       if (res.route === 'bridge') {
         notify(`تمت الطباعة صامتاً على ${res.printer}`);
       } else if (res.route === 'browser-fallback') {
-        notify('جسر الطباعة المحلي غير متصل — تم التحويل لطباعة المتصفح', 'warn');
+        notify(
+          isDesktopExeApp()
+            ? `تعذّرت الطباعة الصامتة (${res.error || 'تحقق من الطابعة'}) — تم الفتح بنافذة الطباعة`
+            : 'جسر الطباعة المحلي غير متصل — تم التحويل لطباعة المتصفح',
+          'warn'
+        );
       }
     },
     [notify]
@@ -1267,6 +1274,7 @@ export default function App() {
     passcode: string;
     pattern: string;
     checks: string[];
+    printSticker?: boolean;
   }) => {
     if (!staff) return;
 
@@ -1375,6 +1383,13 @@ export default function App() {
       playAccountingSound('repair_intake');
       notify(`تم استلام الجهاز ${repId}`);
       void smartPrintRepairTicket(repObj, state).then(handlePrintFeedback);
+      if (data.printSticker) {
+        const wMm = state.receiptCfg.stickerW || 40;
+        const hMm = state.receiptCfg.stickerH || 25;
+        setTimeout(() => {
+          void smartPrintDeviceSticker(repObj, wMm, hMm, state.receiptCfg).then(handlePrintFeedback);
+        }, 220);
+      }
     } catch (err) {
       reportError(err, 'تعذر حفظ بطاقة استلام الصيانة.');
     }
@@ -1594,8 +1609,10 @@ export default function App() {
       wMm: cfg.stickerW || 40,
       hMm: cfg.stickerH || 25,
       copies: 1,
-      showPrice: true,
+      priceMode: 'both' as StickerPriceMode,
       showShop: true,
+      showLogo: cfg.showLogo !== false,
+      receiptCfg: cfg,
       exchangeRate: state.settings.exchangeRate,
       primaryCurrency: state.settings.primaryCurrency,
     }).then(handlePrintFeedback);
@@ -1814,7 +1831,7 @@ export default function App() {
             onPrintSticker={(rep) => {
               const wMm = state.receiptCfg.stickerW || 40;
               const hMm = state.receiptCfg.stickerH || 25;
-              void smartPrintDeviceSticker(rep, wMm, hMm).then(handlePrintFeedback);
+              void smartPrintDeviceSticker(rep, wMm, hMm, state.receiptCfg).then(handlePrintFeedback);
             }}
             onNotify={(msg) => notify(msg, 'warn')}
           />
@@ -2121,12 +2138,13 @@ export default function App() {
 
       <BarcodeLabelModal
         product={labelProduct}
+        receiptCfg={state.receiptCfg}
         defaultW={state.receiptCfg.stickerW}
         defaultH={state.receiptCfg.stickerH}
         primaryCurrency={state.settings.primaryCurrency}
         exchangeRate={state.settings.exchangeRate}
         onClose={() => setLabelProduct(null)}
-        onPrintStickers={({ product, wMm, hMm, copies, showPrice, showShop }) => {
+        onPrintStickers={({ product, wMm, hMm, copies, priceMode, showShop, showLogo }) => {
           if (
             staff.role === 'admin' &&
             (wMm !== state.receiptCfg.stickerW || hMm !== state.receiptCfg.stickerH)
@@ -2145,8 +2163,10 @@ export default function App() {
             wMm,
             hMm,
             copies,
-            showPrice,
+            priceMode,
             showShop,
+            showLogo,
+            receiptCfg: state.receiptCfg,
             exchangeRate: state.settings.exchangeRate,
             primaryCurrency: state.settings.primaryCurrency,
           }).then(handlePrintFeedback);
@@ -2195,13 +2215,15 @@ export default function App() {
         primaryCurrency={state.settings.primaryCurrency}
         exchangeRate={state.settings.exchangeRate}
         onClose={() => setBatchPrintIds(null)}
-        onPrintBatch={({ items, wMm, hMm, showPrice, showShop }) => {
+        onPrintBatch={({ items, wMm, hMm, priceMode, showShop, showLogo }) => {
           void smartPrintBatchStickers({
             items,
             wMm,
             hMm,
-            showPrice,
+            priceMode,
             showShop,
+            showLogo,
+            receiptCfg: state.receiptCfg,
             exchangeRate: state.settings.exchangeRate,
             primaryCurrency: state.settings.primaryCurrency,
           }).then(handlePrintFeedback);

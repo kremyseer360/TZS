@@ -1,6 +1,8 @@
 import { toCanvas } from 'html-to-image';
-import type { CurrencyCode, Product, RepairOrder } from '../types';
-import { formatPrimaryMoney, formatSecondaryMoney } from './helpers';
+import type { CurrencyCode, Product, RepairOrder, StickerPriceMode } from '../types';
+import { formatPrimaryMoney, formatSecondaryMoney, formatSyp, formatUsd, sanitizeSafeImageSrc } from './helpers';
+import { TZS_THERMAL_LOGO } from './logoProcessor';
+import { drawPatternLockOnCanvas, parsePatternPoints } from './patternLock';
 
 export const PRINTER_BRIDGE_STORAGE_KEY = 'tzs_local_printer_bridge_v1';
 
@@ -20,6 +22,12 @@ export interface TzsDesktopApi {
     mode: 'receipt80mm' | 'sticker';
     wMm?: number;
     hMm?: number;
+  }) => Promise<{ ok: boolean; error?: string }>;
+  printEscPosHtml?: (params: {
+    printerName: string;
+    html: string;
+    paperWidthPx?: 576 | 512;
+    jobName?: string;
   }) => Promise<{ ok: boolean; error?: string }>;
 }
 
@@ -240,6 +248,68 @@ export async function sendSilentHtmlToDesktop(params: {
   return window.tzsDesktop.printSilentHtml(params);
 }
 
+export async function sendEscPosHtmlToDesktop(params: {
+  printerName: string;
+  html: string;
+  paperWidthPx?: 576 | 512;
+  jobName?: string;
+}): Promise<{ ok: boolean; error?: string }> {
+  if (!isDesktopExeApp() || !window.tzsDesktop?.printEscPosHtml) {
+    return { ok: false, error: 'Desktop ESC/POS API unavailable' };
+  }
+  if (!params.printerName) {
+    return { ok: false, error: 'لم يتم تحديد اسم الطابعة.' };
+  }
+  return window.tzsDesktop.printEscPosHtml(params);
+}
+
+const thermalImgCache = new Map<string, HTMLImageElement>();
+
+export async function loadThermalImageForCanvas(src?: string): Promise<HTMLImageElement | null> {
+  const safeSrc = sanitizeSafeImageSrc(src || TZS_THERMAL_LOGO, TZS_THERMAL_LOGO);
+  if (!safeSrc) return null;
+  const cached = thermalImgCache.get(safeSrc);
+  if (cached && cached.complete && cached.naturalWidth > 0) {
+    return cached;
+  }
+
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    const timer = window.setTimeout(() => resolve(null), 2000);
+    img.onload = () => {
+      window.clearTimeout(timer);
+      if (img.naturalWidth > 0) {
+        thermalImgCache.set(safeSrc, img);
+        resolve(img);
+      } else {
+        resolve(null);
+      }
+    };
+    img.onerror = () => {
+      window.clearTimeout(timer);
+      resolve(null);
+    };
+    img.src = safeSrc;
+  });
+}
+
+export function formatStickerPriceText(
+  priceUsd: number,
+  priceMode: StickerPriceMode,
+  primaryCurrency: CurrencyCode,
+  exchangeRate: number
+): string {
+  if (priceMode === 'none') return '';
+  if (priceMode === 'syp') return formatSyp(priceUsd, exchangeRate);
+  if (priceMode === 'usd') return formatUsd(priceUsd);
+  return `${formatPrimaryMoney(priceUsd, primaryCurrency, exchangeRate)} | ${formatSecondaryMoney(
+    priceUsd,
+    primaryCurrency,
+    exchangeRate
+  )}`;
+}
+
 /**
  * Converts a monochrome canvas into ZPL ^GFA Graphic Field command string.
  */
@@ -278,6 +348,7 @@ function renderTextBannerCanvas(params: {
   width: number;
   height: number;
   lines: { text: string; fontSize: number; bold?: boolean }[];
+  logoImg?: HTMLImageElement | null;
 }): HTMLCanvasElement {
   const canvas = document.createElement('canvas');
   canvas.width = params.width;
@@ -288,9 +359,30 @@ function renderTextBannerCanvas(params: {
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(0, 0, params.width, params.height);
   ctx.fillStyle = '#000000';
-  ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
 
+  let textAreaWidth = params.width;
+  let textCenterX = Math.round(params.width / 2);
+
+  if (params.logoImg && params.logoImg.naturalWidth > 0 && params.logoImg.naturalHeight > 0) {
+    const ratio = params.logoImg.naturalWidth / params.logoImg.naturalHeight;
+    const maxLogoH = Math.max(18, params.height - 4);
+    let drawH = maxLogoH;
+    let drawW = Math.round(drawH * ratio);
+    const maxLogoW = Math.round(params.width * 0.24);
+    if (drawW > maxLogoW) {
+      drawW = maxLogoW;
+      drawH = Math.max(12, Math.round(drawW / ratio));
+    }
+    const logoX = params.width - drawW - 2;
+    const logoY = Math.round((params.height - drawH) / 2);
+    ctx.drawImage(params.logoImg, logoX, logoY, drawW, drawH);
+
+    textAreaWidth = Math.max(80, params.width - drawW - 8);
+    textCenterX = Math.round(textAreaWidth / 2);
+  }
+
+  ctx.textAlign = 'center';
   const count = params.lines.length;
   const slotH = params.height / Math.max(1, count);
 
@@ -298,15 +390,49 @@ function renderTextBannerCanvas(params: {
     let fSize = line.fontSize;
     const weight = line.bold ? '800' : '700';
     ctx.font = `${weight} ${fSize}px "Cairo", "Segoe UI", Tahoma, Arial, sans-serif`;
-    while (fSize > 11 && ctx.measureText(line.text).width > params.width - 12) {
+    while (fSize > 11 && ctx.measureText(line.text).width > textAreaWidth - 10) {
       fSize -= 1;
       ctx.font = `${weight} ${fSize}px "Cairo", "Segoe UI", Tahoma, Arial, sans-serif`;
     }
     const yCenter = Math.round(slotH * idx + slotH / 2);
-    ctx.fillText(line.text, Math.round(params.width / 2), yCenter, params.width - 8);
+    ctx.fillText(line.text, textCenterX, yCenter, textAreaWidth - 6);
   });
 
   return canvas;
+}
+
+function drawWrappedTextRight(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  xRight: number,
+  yTop: number,
+  maxW: number,
+  lineHeight: number,
+  maxLines = 2
+): number {
+  const words = String(text || '').trim().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return 0;
+
+  const lines: string[] = [];
+  let current = '';
+  for (const w of words) {
+    const candidate = current ? `${current} ${w}` : w;
+    if (ctx.measureText(candidate).width <= maxW || !current) {
+      current = candidate;
+    } else {
+      lines.push(current);
+      current = w;
+      if (lines.length >= maxLines) break;
+    }
+  }
+  if (current && lines.length < maxLines) {
+    lines.push(current);
+  }
+
+  lines.forEach((ln, idx) => {
+    ctx.fillText(ln, xRight, yTop + idx * lineHeight, maxW);
+  });
+  return lines.length;
 }
 
 function zplHeaderBlock(wMm: number, hMm: number, cfg: LocalPrinterBridgeConfig): {
@@ -368,23 +494,33 @@ export function buildZebraCalibrateZpl(
 
 /**
  * Generates exact native ZPL II payload for Zebra ZD220 (default 40x25mm Gap)
- * combining ^GFA crisp Arabic header/price bitmaps + hardware-sharp ^BC Code128 barcode.
+ * combining ^GFA crisp Arabic header/logo/price bitmaps + hardware-sharp ^BC Code128 barcode.
  */
-export function buildZebraProductZpl(params: {
+export async function buildZebraProductZpl(params: {
   product: Product;
   wMm: number;
   hMm: number;
   copies: number;
-  showPrice: boolean;
+  priceMode?: StickerPriceMode;
+  showPrice?: boolean;
   showShop: boolean;
+  showLogo?: boolean;
+  logoDataUrl?: string;
   exchangeRate: number;
   primaryCurrency: CurrencyCode;
   bridgeCfg?: LocalPrinterBridgeConfig;
-}): string {
+}): Promise<string> {
   const cfg = params.bridgeCfg || loadPrinterBridgeConfig();
   const { wDots, hDots, header } = zplHeaderBlock(params.wMm, params.hMm, cfg);
 
   const scale = cfg.zebraDpi === 300 ? 1.48 : 1;
+  const effectivePriceMode: StickerPriceMode =
+    params.priceMode ?? (params.showPrice === false ? 'none' : 'both');
+
+  const logoImg = params.showLogo
+    ? await loadThermalImageForCanvas(params.logoDataUrl || TZS_THERMAL_LOGO)
+    : null;
+
   const topLines: { text: string; fontSize: number; bold?: boolean }[] = [];
   if (params.showShop) {
     topLines.push({ text: 'TZS - TECH ZONE STORE', fontSize: Math.round(13 * scale), bold: true });
@@ -395,27 +531,25 @@ export function buildZebraProductZpl(params: {
     bold: true,
   });
 
-  const topH = Math.round(hDots * (params.showShop ? 0.27 : 0.22));
+  const topH = Math.round(hDots * (params.showShop || logoImg ? 0.27 : 0.22));
   const topCanvas = renderTextBannerCanvas({
     width: wDots - 12,
     height: topH,
     lines: topLines,
+    logoImg,
   });
   const topGfa = canvasToZplGfa(topCanvas, 6, Math.round(4 * scale));
 
   // Bottom price graphic
-  const botH = params.showPrice ? Math.round(hDots * 0.2) : 0;
+  const priceText = formatStickerPriceText(
+    params.product.price,
+    effectivePriceMode,
+    params.primaryCurrency,
+    params.exchangeRate
+  );
+  const botH = priceText ? Math.round(hDots * 0.2) : 0;
   let botGfa = '';
-  if (params.showPrice) {
-    const priceText = `${formatPrimaryMoney(
-      params.product.price,
-      params.primaryCurrency,
-      params.exchangeRate
-    )} | ${formatSecondaryMoney(
-      params.product.price,
-      params.primaryCurrency,
-      params.exchangeRate
-    )}`;
+  if (priceText) {
     const botCanvas = renderTextBannerCanvas({
       width: wDots - 12,
       height: botH,
@@ -457,46 +591,61 @@ export function buildZebraProductZpl(params: {
   return parts.join('\n');
 }
 
-export function buildZebraBatchZpl(params: {
+export async function buildZebraBatchZpl(params: {
   items: { product: Product; copies: number }[];
   wMm: number;
   hMm: number;
-  showPrice: boolean;
+  priceMode?: StickerPriceMode;
+  showPrice?: boolean;
   showShop: boolean;
+  showLogo?: boolean;
+  logoDataUrl?: string;
   exchangeRate: number;
   primaryCurrency: CurrencyCode;
   bridgeCfg?: LocalPrinterBridgeConfig;
-}): string {
-  return params.items
-    .filter((it) => it.copies > 0)
-    .map((it) =>
-      buildZebraProductZpl({
-        product: it.product,
-        wMm: params.wMm,
-        hMm: params.hMm,
-        copies: it.copies,
-        showPrice: params.showPrice,
-        showShop: params.showShop,
-        exchangeRate: params.exchangeRate,
-        primaryCurrency: params.primaryCurrency,
-        bridgeCfg: params.bridgeCfg,
-      })
-    )
-    .join('\n');
+}): Promise<string> {
+  const chunks: string[] = [];
+  for (const it of params.items) {
+    if (it.copies <= 0) continue;
+    const zpl = await buildZebraProductZpl({
+      product: it.product,
+      wMm: params.wMm,
+      hMm: params.hMm,
+      copies: it.copies,
+      priceMode: params.priceMode,
+      showPrice: params.showPrice,
+      showShop: params.showShop,
+      showLogo: params.showLogo,
+      logoDataUrl: params.logoDataUrl,
+      exchangeRate: params.exchangeRate,
+      primaryCurrency: params.primaryCurrency,
+      bridgeCfg: params.bridgeCfg,
+    });
+    chunks.push(zpl);
+  }
+  return chunks.join('\n');
 }
 
 /**
- * Generates native ZPL II bitmap sticker for Repair Workshop Devices (40x25mm).
+ * Generates native ZPL II bitmap sticker for Repair Workshop Devices (default 40x25mm)
+ * with store logo, customer phone, device/issue, PIN, and 3x3 visual pattern lock (dots + arrows).
  */
-export function buildZebraDeviceZpl(params: {
+export async function buildZebraDeviceZpl(params: {
   repair: RepairOrder;
   wMm: number;
   hMm: number;
+  showLogo?: boolean;
+  logoDataUrl?: string;
   bridgeCfg?: LocalPrinterBridgeConfig;
-}): string {
+}): Promise<string> {
   const cfg = params.bridgeCfg || loadPrinterBridgeConfig();
   const { wDots, hDots, header } = zplHeaderBlock(params.wMm, params.hMm, cfg);
   const scale = cfg.zebraDpi === 300 ? 1.48 : 1;
+
+  const showLogo = params.showLogo !== false;
+  const logoImg = showLogo
+    ? await loadThermalImageForCanvas(params.logoDataUrl || TZS_THERMAL_LOGO)
+    : null;
 
   const canvas = document.createElement('canvas');
   canvas.width = wDots - 12;
@@ -509,28 +658,131 @@ export function buildZebraDeviceZpl(params: {
     ctx.lineWidth = Math.max(2, Math.round(2 * scale));
     ctx.strokeRect(2, 2, canvas.width - 4, canvas.height - 4);
 
+    // Header bar: optional crisp logo on right, customer name, repair ID on left
+    const headerH = Math.round(32 * scale);
+    let headerRightEdge = canvas.width - 8;
+    if (logoImg && logoImg.naturalWidth > 0 && logoImg.naturalHeight > 0) {
+      const ratio = logoImg.naturalWidth / logoImg.naturalHeight;
+      const drawH = Math.round(22 * scale);
+      const drawW = Math.min(Math.round(52 * scale), Math.round(drawH * ratio));
+      ctx.drawImage(logoImg, canvas.width - drawW - 6, Math.round((headerH - drawH) / 2), drawW, drawH);
+      headerRightEdge = canvas.width - drawW - 12;
+    }
+
     ctx.fillStyle = '#000000';
-    ctx.textBaseline = 'top';
-    ctx.font = `900 ${Math.round(17 * scale)}px "Cairo", Arial, sans-serif`;
+    ctx.textBaseline = 'middle';
+    ctx.font = `900 ${Math.round(15 * scale)}px "Cairo", Arial, sans-serif`;
     ctx.textAlign = 'left';
-    ctx.fillText(params.repair.id, 10, 8);
+    const idW = ctx.measureText(params.repair.id).width;
+    ctx.fillText(params.repair.id, 8, Math.round(headerH / 2));
+
+    const maxNameW = Math.max(40, headerRightEdge - idW - 14);
     ctx.textAlign = 'right';
-    ctx.fillText(params.repair.custName, canvas.width - 10, 8, canvas.width * 0.58);
+    ctx.fillText(params.repair.custName, headerRightEdge, Math.round(headerH / 2), maxNameW);
 
-    ctx.fillRect(4, Math.round(32 * scale), canvas.width - 8, Math.max(1, Math.round(1.5 * scale)));
+    // Header divider line
+    ctx.fillRect(4, headerH, canvas.width - 8, Math.max(1, Math.round(1.5 * scale)));
 
-    ctx.textAlign = 'right';
-    ctx.font = `800 ${Math.round(19 * scale)}px "Cairo", Arial, sans-serif`;
-    ctx.fillText(params.repair.device, canvas.width - 10, Math.round(38 * scale), canvas.width - 20);
+    const patternPts = parsePatternPoints(params.repair.pattern);
+    const hasPattern = patternPts.length > 0;
+    const bodyTop = headerH + Math.round(4 * scale);
+    const bodyH = canvas.height - bodyTop - 6;
 
-    ctx.font = `700 ${Math.round(15 * scale)}px "Cairo", Arial, sans-serif`;
-    ctx.fillText(params.repair.issue, canvas.width - 10, Math.round(68 * scale), canvas.width - 20);
+    if (hasPattern) {
+      const patSize = Math.min(
+        Math.round(bodyH - Math.round(18 * scale)),
+        Math.round(canvas.width * 0.34)
+      );
+      const patX = Math.round(8 * scale);
+      const patY = bodyTop + Math.round(2 * scale);
+      drawPatternLockOnCanvas(ctx, patX, patY, patSize, params.repair.pattern, scale);
 
-    const lockStr = `${params.repair.passcode ? `PIN: ${params.repair.passcode}` : ''} ${
-      params.repair.pattern ? `نقش: ${params.repair.pattern}` : ''
-    }`.trim();
-    ctx.font = `900 ${Math.round(16 * scale)}px "Cairo", Arial, sans-serif`;
-    ctx.fillText(lockStr || 'بدون قفل', canvas.width - 10, canvas.height - Math.round(28 * scale), canvas.width - 20);
+      // Tiny pattern code below drawn pattern for extra verification
+      ctx.fillStyle = '#000000';
+      ctx.textBaseline = 'top';
+      ctx.textAlign = 'center';
+      ctx.font = `800 ${Math.round(10.5 * scale)}px monospace`;
+      ctx.fillText(
+        params.repair.pattern,
+        patX + Math.round(patSize / 2),
+        patY + patSize + Math.round(2 * scale),
+        patSize + 8
+      );
+
+      // Right info column
+      const infoRight = canvas.width - 8;
+      const infoMaxW = Math.max(70, infoRight - (patX + patSize + Math.round(8 * scale)));
+      let yCur = bodyTop + Math.round(2 * scale);
+
+      if (params.repair.custPhone) {
+        ctx.textAlign = 'right';
+        ctx.font = `900 ${Math.round(14 * scale)}px "Cairo", Arial, sans-serif`;
+        ctx.fillText(params.repair.custPhone, infoRight, yCur, infoMaxW);
+        yCur += Math.round(19 * scale);
+      }
+
+      ctx.textAlign = 'right';
+      ctx.font = `900 ${Math.round(16 * scale)}px "Cairo", Arial, sans-serif`;
+      ctx.fillText(params.repair.device, infoRight, yCur, infoMaxW);
+      yCur += Math.round(22 * scale);
+
+      ctx.font = `700 ${Math.round(13.5 * scale)}px "Cairo", Arial, sans-serif`;
+      drawWrappedTextRight(
+        ctx,
+        params.repair.issue,
+        infoRight,
+        yCur,
+        infoMaxW,
+        Math.round(17 * scale),
+        2
+      );
+
+      if (params.repair.passcode) {
+        ctx.textAlign = 'right';
+        ctx.font = `900 ${Math.round(14 * scale)}px "Cairo", Arial, sans-serif`;
+        ctx.fillText(
+          `PIN: ${params.repair.passcode}`,
+          infoRight,
+          canvas.height - Math.round(22 * scale),
+          infoMaxW
+        );
+      }
+    } else {
+      const infoRight = canvas.width - 10;
+      const infoMaxW = canvas.width - 20;
+      ctx.textBaseline = 'top';
+      ctx.textAlign = 'right';
+
+      let yCur = bodyTop + Math.round(4 * scale);
+      if (params.repair.custPhone) {
+        ctx.font = `900 ${Math.round(15 * scale)}px "Cairo", Arial, sans-serif`;
+        ctx.fillText(`هاتف: ${params.repair.custPhone}`, infoRight, yCur, infoMaxW);
+        yCur += Math.round(22 * scale);
+      }
+
+      ctx.font = `900 ${Math.round(18 * scale)}px "Cairo", Arial, sans-serif`;
+      ctx.fillText(params.repair.device, infoRight, yCur, infoMaxW);
+      yCur += Math.round(25 * scale);
+
+      ctx.font = `700 ${Math.round(14.5 * scale)}px "Cairo", Arial, sans-serif`;
+      drawWrappedTextRight(
+        ctx,
+        params.repair.issue,
+        infoRight,
+        yCur,
+        infoMaxW,
+        Math.round(19 * scale),
+        2
+      );
+
+      ctx.font = `900 ${Math.round(15 * scale)}px "Cairo", Arial, sans-serif`;
+      ctx.fillText(
+        params.repair.passcode ? `PIN: ${params.repair.passcode}` : 'بدون قفل',
+        infoRight,
+        canvas.height - Math.round(24 * scale),
+        infoMaxW
+      );
+    }
   }
 
   const gfa = canvasToZplGfa(canvas, 6, 6);
@@ -556,7 +808,7 @@ export async function htmlToEscPosBytes(
   host.style.padding = '8px 12px';
   host.style.boxSizing = 'border-box';
   host.style.zIndex = '-1';
-  host.innerHTML = `<div style="width:100%; background:#fff; color:#000; font-family:'Cairo',sans-serif; zoom:2.1;">${html}</div>`;
+  host.innerHTML = `<div style="width:100%; background:#fff; color:#000; font-family:'Cairo','Segoe UI',Tahoma,Arial,sans-serif; zoom:2.1;">${html}</div>`;
   document.body.appendChild(host);
 
   try {
@@ -578,6 +830,7 @@ export async function htmlToEscPosBytes(
       backgroundColor: '#ffffff',
       width: paperWidthPx,
       cacheBust: false,
+      skipFonts: true,
     });
 
     const ctx = canvas.getContext('2d');

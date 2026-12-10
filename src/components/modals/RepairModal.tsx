@@ -1,7 +1,8 @@
-import React, { useEffect, useState } from 'react';
-import { X } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Undo2, X } from 'lucide-react';
 import type { CurrencyCode, Product, RepairOrder, StaffRole } from '../../types';
 import { formatPrimaryMoney } from '../../utils/helpers';
+import { getPatternGridCoords } from '../../utils/patternLock';
 
 interface RepairModalProps {
   open: boolean;
@@ -28,10 +29,12 @@ interface RepairModalProps {
     passcode: string;
     pattern: string;
     checks: string[];
+    printSticker?: boolean;
   }) => void;
 }
 
 const DEFAULT_CHECKS = ['الشاشة سليمة', 'الشحن يعمل', 'الكاميرات سليمة', 'البصمة/FaceID', 'الصوت والسماعات'];
+const AUTO_STICKER_KEY = 'tzs_repair_auto_sticker_v1';
 
 export const RepairModal: React.FC<RepairModalProps> = ({
   open,
@@ -58,7 +61,17 @@ export const RepairModal: React.FC<RepairModalProps> = ({
   const [partId, setPartId] = useState('');
   const [checks, setChecks] = useState<string[]>(DEFAULT_CHECKS);
   const [pattern, setPattern] = useState<number[]>([]);
+  const [isDrawingPattern, setIsDrawingPattern] = useState(false);
+  const [printSticker, setPrintSticker] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem(AUTO_STICKER_KEY);
+      return saved === null ? true : saved === 'true';
+    } catch {
+      return true;
+    }
+  });
   const [error, setError] = useState('');
+  const padRef = useRef<HTMLDivElement | null>(null);
 
   const rate = exchangeRate || 1;
   const isSyp = primaryCurrency === 'SYP';
@@ -99,9 +112,10 @@ export const RepairModal: React.FC<RepairModalProps> = ({
           ? editingRepair.pattern
               .split('→')
               .map((n) => parseInt(n, 10))
-              .filter((n) => !Number.isNaN(n))
+              .filter((n) => !Number.isNaN(n) && n >= 1 && n <= 9)
           : []
       );
+      setIsDrawingPattern(false);
       setError('');
     } else {
       setCustName('');
@@ -119,6 +133,7 @@ export const RepairModal: React.FC<RepairModalProps> = ({
       setPartId('');
       setChecks(DEFAULT_CHECKS);
       setPattern([]);
+      setIsDrawingPattern(false);
       setError('');
     }
   }, [open, editingRepair, isSyp, rate]);
@@ -131,8 +146,23 @@ export const RepairModal: React.FC<RepairModalProps> = ({
     );
   };
 
-  const handleDotClick = (num: number) => {
+  const addDot = (num: number) => {
     setPattern((prev) => (prev.includes(num) ? prev : [...prev, num]));
+  };
+
+  const detectDotAtPointer = (clientX: number, clientY: number) => {
+    const el = padRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const relX = ((clientX - rect.left) / Math.max(1, rect.width)) * 100;
+    const relY = ((clientY - rect.top) / Math.max(1, rect.height)) * 100;
+    const coords = getPatternGridCoords(100, 18);
+    for (const pt of coords) {
+      if (Math.hypot(relX - pt.x, relY - pt.y) <= 13) {
+        addDot(pt.num);
+        break;
+      }
+    }
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -163,9 +193,13 @@ export const RepairModal: React.FC<RepairModalProps> = ({
       passcode: passcode.trim(),
       pattern: pattern.join('→'),
       checks,
+      printSticker: !editingRepair && printSticker,
     });
     onClose();
   };
+
+  const padCoords = getPatternGridCoords(100, 18);
+  const padByNum = new Map(padCoords.map((c) => [c.num, c]));
 
   return (
     <div className="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">
@@ -336,33 +370,108 @@ export const RepairModal: React.FC<RepairModalProps> = ({
         </div>
 
         {(!editingRepair || isAdmin) && (
-          <div className="bg-slate-50 p-3 rounded-xl border border-slate-200 flex items-center justify-between">
-            <div>
-              <div className="text-xs font-bold text-slate-700">رسم نقش قفل الشاشة (Pattern)</div>
+          <div className="bg-slate-50 p-3 rounded-xl border border-slate-200 flex flex-wrap items-center justify-between gap-3">
+            <div className="space-y-1.5">
+              <div className="text-xs font-bold text-slate-700">رسم نقش قفل الشاشة (اسحب أو اضغط على النقاط)</div>
               <div className="text-[11px] text-slate-500">
-                اضغط على النقاط بالترتيب:{' '}
-                <span className="font-mono font-bold text-purple-600">
+                الترتيب:{' '}
+                <span className="font-mono font-bold text-purple-600" dir="ltr">
                   {pattern.length ? pattern.join('→') : '-'}
                 </span>
               </div>
-              <button
-                type="button"
-                onClick={() => setPattern([])}
-                className="mt-1 text-[11px] text-rose-600 underline cursor-pointer"
-              >
-                مسح النقش
-              </button>
+              <div className="flex items-center gap-3 pt-0.5">
+                <button
+                  type="button"
+                  onClick={() => setPattern((prev) => prev.slice(0, -1))}
+                  disabled={pattern.length === 0}
+                  className="text-[11px] font-bold text-slate-700 hover:text-[#151942] disabled:opacity-40 flex items-center gap-1 cursor-pointer"
+                >
+                  <Undo2 className="w-3 h-3" />
+                  <span>تراجع نقطة</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPattern([])}
+                  className="text-[11px] font-bold text-rose-600 hover:text-rose-800 underline cursor-pointer"
+                >
+                  مسح النقش
+                </button>
+              </div>
             </div>
-            <div className="grid grid-cols-3 gap-4 p-2.5 bg-white rounded-xl border border-slate-200">
-              {[1, 2, 3, 4, 5, 6, 7, 8, 9].map((num) => {
-                const order = pattern.indexOf(num);
+
+            <div
+              ref={padRef}
+              dir="ltr"
+              onPointerDown={(e) => {
+                e.currentTarget.setPointerCapture(e.pointerId);
+                setIsDrawingPattern(true);
+                detectDotAtPointer(e.clientX, e.clientY);
+              }}
+              onPointerMove={(e) => {
+                if (!isDrawingPattern) return;
+                detectDotAtPointer(e.clientX, e.clientY);
+              }}
+              onPointerUp={() => setIsDrawingPattern(false)}
+              onPointerCancel={() => setIsDrawingPattern(false)}
+              className="relative w-32 h-32 bg-white rounded-xl border border-slate-200 select-none touch-none shadow-xs"
+            >
+              <svg viewBox="0 0 100 100" className="absolute inset-0 w-full h-full pointer-events-none">
+                {pattern.slice(0, -1).map((fromNum, idx) => {
+                  const a = padByNum.get(fromNum);
+                  const b = padByNum.get(pattern[idx + 1]);
+                  if (!a || !b) return null;
+                  const dx = b.x - a.x;
+                  const dy = b.y - a.y;
+                  const dist = Math.hypot(dx, dy);
+                  const angle = Math.atan2(dy, dx);
+                  const arrowLen = 8.5;
+                  const tipOffset = Math.min(dist * 0.58, dist - 8);
+                  const tipX = a.x + (dx / Math.max(1, dist)) * tipOffset;
+                  const tipY = a.y + (dy / Math.max(1, dist)) * tipOffset;
+                  const p1x = tipX - arrowLen * Math.cos(angle - 0.52);
+                  const p1y = tipY - arrowLen * Math.sin(angle - 0.52);
+                  const p2x = tipX - arrowLen * Math.cos(angle + 0.52);
+                  const p2y = tipY - arrowLen * Math.sin(angle + 0.52);
+                  return (
+                    <g key={`${fromNum}-${pattern[idx + 1]}`}>
+                      <line
+                        x1={a.x}
+                        y1={a.y}
+                        x2={b.x}
+                        y2={b.y}
+                        stroke="#7c3aed"
+                        strokeWidth="3.6"
+                        strokeLinecap="round"
+                      />
+                      {dist > 10 && (
+                        <polygon
+                          points={`${tipX},${tipY} ${p1x},${p1y} ${p2x},${p2y}`}
+                          fill="#151942"
+                        />
+                      )}
+                    </g>
+                  );
+                })}
+              </svg>
+
+              {padCoords.map((pt) => {
+                const order = pattern.indexOf(pt.num);
                 const isActive = order !== -1;
                 return (
                   <button
-                    key={num}
+                    key={pt.num}
                     type="button"
-                    onClick={() => handleDotClick(num)}
-                    className={`pattern-dot ${isActive ? 'active' : ''}`}
+                    onClick={() => addDot(pt.num)}
+                    style={{
+                      left: `${pt.x}%`,
+                      top: `${pt.y}%`,
+                      transform: `translate(-50%, -50%) scale(${isActive ? 1.15 : 1})`,
+                    }}
+                    className={`absolute w-5 h-5 rounded-full border-2 border-white flex items-center justify-center text-[9px] font-black transition-transform cursor-pointer ${
+                      isActive
+                        ? 'bg-purple-600 text-white ring-2 ring-purple-200'
+                        : 'bg-slate-300 text-transparent ring-1 ring-slate-400 hover:bg-slate-400'
+                    }`}
                   >
                     {isActive ? order + 1 : ''}
                   </button>
@@ -372,13 +481,37 @@ export const RepairModal: React.FC<RepairModalProps> = ({
           </div>
         )}
 
+        {!editingRepair && (
+          <label className="flex items-center gap-2 text-xs font-bold text-slate-700 bg-purple-50/70 border border-purple-200 rounded-xl px-3 py-2 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={printSticker}
+              onChange={(e) => {
+                const val = e.target.checked;
+                setPrintSticker(val);
+                try {
+                  localStorage.setItem(AUTO_STICKER_KEY, String(val));
+                } catch {
+                  // ignore
+                }
+              }}
+              className="accent-purple-600"
+            />
+            <span>طباعة ستيكر الجهاز (Zebra 40×25mm) تلقائياً مع وصل الاستلام (Bixolon)</span>
+          </label>
+        )}
+
         {error && <div className="text-xs text-rose-600 font-bold">{error}</div>}
 
         <button
           type="submit"
           className="w-full py-2.5 bg-gradient-to-l from-cyan-500 to-purple-700 text-white font-extrabold rounded-xl text-xs cursor-pointer"
         >
-          {editingRepair ? 'حفظ تعديلات الصيانة' : 'حفظ وطباعة وصل الاستلام'}
+          {editingRepair
+            ? 'حفظ تعديلات الصيانة'
+            : printSticker
+            ? 'حفظ وطباعة الوصل + ستيكر الجهاز معاً'
+            : 'حفظ وطباعة وصل الاستلام'}
         </button>
       </form>
     </div>

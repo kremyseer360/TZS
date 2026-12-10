@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Printer, Tag, X } from 'lucide-react';
-import type { CurrencyCode, Product } from '../../types';
+import type { CurrencyCode, Product, StickerPriceMode } from '../../types';
 import { formatPrimaryMoney } from '../../utils/helpers';
+import { loadStickerPrefs, saveStickerPrefs } from './BarcodeLabelModal';
 
 interface BatchBarcodePrintModalProps {
   open: boolean;
@@ -16,10 +17,18 @@ interface BatchBarcodePrintModalProps {
     items: { product: Product; copies: number }[];
     wMm: number;
     hMm: number;
-    showPrice: boolean;
+    priceMode: StickerPriceMode;
     showShop: boolean;
+    showLogo: boolean;
   }) => void;
 }
+
+const PRICE_MODES: { id: StickerPriceMode; label: string }[] = [
+  { id: 'both', label: 'دولار + سوري' },
+  { id: 'syp', label: 'سوري فقط' },
+  { id: 'usd', label: 'دولار فقط' },
+  { id: 'none', label: 'بدون سعر' },
+];
 
 export const BatchBarcodePrintModal: React.FC<BatchBarcodePrintModalProps> = ({
   open,
@@ -36,8 +45,9 @@ export const BatchBarcodePrintModal: React.FC<BatchBarcodePrintModalProps> = ({
   const [search, setSearch] = useState('');
   const [wMm, setWMm] = useState(defaultW || 40);
   const [hMm, setHMm] = useState(defaultH || 25);
-  const [showPrice, setShowPrice] = useState(true);
-  const [showShop, setShowShop] = useState(true);
+  const [priceMode, setPriceMode] = useState<StickerPriceMode>(() => loadStickerPrefs().priceMode);
+  const [showShop, setShowShop] = useState<boolean>(() => loadStickerPrefs().showShop);
+  const [showLogo, setShowLogo] = useState<boolean>(() => loadStickerPrefs().showLogo);
 
   useEffect(() => {
     if (!open) return;
@@ -55,6 +65,10 @@ export const BatchBarcodePrintModal: React.FC<BatchBarcodePrintModalProps> = ({
     });
     setCopiesMap(init);
   }, [open, products, initialSelectedIds, defaultW, defaultH]);
+
+  useEffect(() => {
+    saveStickerPrefs({ priceMode, showShop, showLogo });
+  }, [priceMode, showShop, showLogo]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -96,8 +110,9 @@ export const BatchBarcodePrintModal: React.FC<BatchBarcodePrintModalProps> = ({
       items,
       wMm: Math.max(20, wMm || 40),
       hMm: Math.max(15, hMm || 25),
-      showPrice,
+      priceMode,
       showShop,
+      showLogo,
     });
     onClose();
   };
@@ -184,15 +199,31 @@ export const BatchBarcodePrintModal: React.FC<BatchBarcodePrintModalProps> = ({
               </label>
             </div>
 
-            <div className="flex items-center gap-4">
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="inline-flex bg-slate-200/80 p-0.5 rounded-lg">
+                {PRICE_MODES.map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => setPriceMode(m.id)}
+                    className={`px-2 py-1 rounded-md font-bold text-[11px] cursor-pointer transition ${
+                      priceMode === m.id
+                        ? 'bg-[#151942] text-white'
+                        : 'text-slate-700 hover:text-slate-900'
+                    }`}
+                  >
+                    {m.label}
+                  </button>
+                ))}
+              </div>
               <label className="flex items-center gap-1.5 font-bold cursor-pointer">
                 <input
                   type="checkbox"
-                  checked={showPrice}
-                  onChange={(e) => setShowPrice(e.target.checked)}
+                  checked={showLogo}
+                  onChange={(e) => setShowLogo(e.target.checked)}
                   className="accent-purple-600"
                 />
-                <span>إظهار السعر</span>
+                <span>اللوغو</span>
               </label>
               <label className="flex items-center gap-1.5 font-bold cursor-pointer">
                 <input

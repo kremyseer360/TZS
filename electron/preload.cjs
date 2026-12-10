@@ -7,4 +7,5 @@ contextBridge.exposeInMainWorld('tzsDesktop', {
   getPrinters: () => ipcRenderer.invoke('tzs:get-printers'),
   printRaw: (params) => ipcRenderer.invoke('tzs:print-raw', params),
   printSilentHtml: (params) => ipcRenderer.invoke('tzs:print-silent-html', params),
+  printEscPosHtml: (params) => ipcRenderer.invoke('tzs:print-escpos-html', params),
 });

@@ -19,6 +19,7 @@ export type RepairStatus =
 
 export type CurrencyCode = 'SYP' | 'USD';
 export type InvoiceCurrencyMode = 'syp' | 'usd' | 'both';
+export type StickerPriceMode = 'both' | 'syp' | 'usd' | 'none';
 export type ThermalLogoMode = 'grayscale' | 'crisp' | 'dither';
 
 export interface StaffUser {
