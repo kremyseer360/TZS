@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
-import { Check, Edit3, Lock, Printer, Trash2, Unlock, Wallet, X } from 'lucide-react';
+import { Check, Download, Edit3, Lock, Printer, Trash2, Unlock, Wallet, X } from 'lucide-react';
 import type { Debt, Expense, ShiftRecord, StaffRole, StoreState } from '../../types';
+import { exportDebtsCsv, exportExpensesCsv } from '../../utils/autoBackup';
 import {
   formatPrimaryMoney,
   formatSecondaryMoney,
@@ -299,7 +300,17 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3">
-          <h3 className="font-extrabold text-sm text-[#151942]">تسجيل مصروف يومي</h3>
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="font-extrabold text-sm text-[#151942]">تسجيل مصروف يومي</h3>
+            <button
+              type="button"
+              onClick={() => exportExpensesCsv(state.expenses, rate)}
+              className="bg-slate-100 hover:bg-slate-200 text-slate-800 px-2.5 py-1 rounded-lg text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+            >
+              <Download className="w-3 h-3" />
+              <span>تصدير Excel</span>
+            </button>
+          </div>
           <div className="flex gap-2">
             <input
               type="text"
@@ -412,9 +423,19 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
         </div>
 
         <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3">
-          <h3 className="font-extrabold text-sm text-[#151942]">
-            دفتر الذمم والديون الآجلة (يدعم الدفعات الجزئية)
-          </h3>
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="font-extrabold text-sm text-[#151942]">
+              دفتر الذمم والديون الآجلة (يدعم الدفعات الجزئية)
+            </h3>
+            <button
+              type="button"
+              onClick={() => exportDebtsCsv(state.debts, rate)}
+              className="bg-slate-100 hover:bg-slate-200 text-slate-800 px-2.5 py-1 rounded-lg text-[11px] font-bold flex items-center gap-1 cursor-pointer shrink-0"
+            >
+              <Download className="w-3 h-3" />
+              <span>تصدير Excel</span>
+            </button>
+          </div>
           <div className="divide-y divide-slate-100 max-h-80 overflow-y-auto text-xs">
             {state.debts.length === 0 ? (
               <div className="py-6 text-center text-slate-400">لا توجد ديون مسجلة</div>

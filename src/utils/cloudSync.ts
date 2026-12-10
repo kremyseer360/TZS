@@ -26,18 +26,23 @@ import {
 import { auth, db, firebaseConfig, handleFirestoreError, OperationType } from '../firebase';
 import type {
   AuditLogEntry,
+  CustomerProfile,
   Debt,
   DebtPayment,
   Expense,
   Invoice,
   Product,
+  PurchaseOrder,
+  PurchasePayment,
   ReceiptConfig,
   RepairOrder,
   ShiftRecord,
   StaffRole,
   StaffUser,
+  StickerPriceMode,
   StoreSettings,
   StoreState,
+  Supplier,
   TeamInvite,
 } from '../types';
 import { defaultReceiptCfg } from './storage';
@@ -98,6 +103,9 @@ export interface CloudSyncReport {
     repairs: number;
     expenses: number;
     debts: number;
+    suppliers: number;
+    purchases: number;
+    customers: number;
     staff: number;
   };
   error?: string;
@@ -273,15 +281,19 @@ export async function createStaffUserWithPasswordCloud(params: {
 export async function verifyLiveCloudSync(): Promise<CloudSyncReport> {
   const started = performance.now();
   try {
-    const [cfgSnap, prodCnt, invCnt, repCnt, expCnt, debtCnt, staffCnt] = await Promise.all([
-      getDocFromServer(doc(db, 'shopConfig', 'main')),
-      getCountFromServer(collection(db, 'products')),
-      getCountFromServer(collection(db, 'invoices')),
-      getCountFromServer(collection(db, 'repairs')),
-      getCountFromServer(collection(db, 'expenses')),
-      getCountFromServer(collection(db, 'debts')),
-      getCountFromServer(collection(db, 'users')),
-    ]);
+    const [cfgSnap, prodCnt, invCnt, repCnt, expCnt, debtCnt, supCnt, purCnt, custCnt, staffCnt] =
+      await Promise.all([
+        getDocFromServer(doc(db, 'shopConfig', 'main')),
+        getCountFromServer(collection(db, 'products')),
+        getCountFromServer(collection(db, 'invoices')),
+        getCountFromServer(collection(db, 'repairs')),
+        getCountFromServer(collection(db, 'expenses')),
+        getCountFromServer(collection(db, 'debts')),
+        getCountFromServer(collection(db, 'suppliers')).catch(() => ({ data: () => ({ count: 0 }) })),
+        getCountFromServer(collection(db, 'purchases')).catch(() => ({ data: () => ({ count: 0 }) })),
+        getCountFromServer(collection(db, 'customers')).catch(() => ({ data: () => ({ count: 0 }) })),
+        getCountFromServer(collection(db, 'users')),
+      ]);
     return {
       ok: true,
       projectId: firebaseConfig.projectId,
@@ -295,6 +307,9 @@ export async function verifyLiveCloudSync(): Promise<CloudSyncReport> {
         repairs: repCnt.data().count,
         expenses: expCnt.data().count,
         debts: debtCnt.data().count,
+        suppliers: supCnt.data().count,
+        purchases: purCnt.data().count,
+        customers: custCnt.data().count,
         staff: staffCnt.data().count,
       },
     };
@@ -306,7 +321,17 @@ export async function verifyLiveCloudSync(): Promise<CloudSyncReport> {
       fromCache: true,
       latencyMs: Math.max(1, Math.round(performance.now() - started)),
       checkedAt: Date.now(),
-      counts: { products: 0, invoices: 0, repairs: 0, expenses: 0, debts: 0, staff: 0 },
+      counts: {
+        products: 0,
+        invoices: 0,
+        repairs: 0,
+        expenses: 0,
+        debts: 0,
+        suppliers: 0,
+        purchases: 0,
+        customers: 0,
+        staff: 0,
+      },
       error: err instanceof Error ? err.message : String(err),
     };
   }
@@ -637,6 +662,9 @@ export async function migrateLocalStoreToFirestore(
           imei: clampStr(r.imei || '', 64),
           issue: clampStr(r.issue, 400) || 'صيانة',
           price: Math.max(0, Number(r.price) || 0),
+          priceDisplayMode: (['both', 'syp', 'usd', 'none'].includes(String(r.priceDisplayMode))
+            ? r.priceDisplayMode
+            : 'both') as StickerPriceMode,
           depositUsd: Math.max(0, Number(r.depositUsd) || 0),
           accessories: clampStr(r.accessories || '', 200),
           conditionNote: clampStr(r.conditionNote || '', 240),
@@ -1004,6 +1032,9 @@ export async function createRepairCloud(params: {
       imei: clampStr(repair.imei || '', 64),
       issue: clampStr(repair.issue, 400),
       price: Math.max(0, repair.price),
+      priceDisplayMode: (['both', 'syp', 'usd', 'none'].includes(String(repair.priceDisplayMode))
+        ? repair.priceDisplayMode
+        : 'both') as StickerPriceMode,
       depositUsd: Math.max(0, repair.depositUsd || 0),
       accessories: clampStr(repair.accessories || '', 200),
       conditionNote: clampStr(repair.conditionNote || '', 240),
@@ -1074,6 +1105,9 @@ export async function updateRepairCloud(params: {
         status: nextRepair.status,
         issue: clampStr(nextRepair.issue, 400),
         price: Math.max(0, nextRepair.price),
+        priceDisplayMode: (['both', 'syp', 'usd', 'none'].includes(String(nextRepair.priceDisplayMode))
+          ? nextRepair.priceDisplayMode
+          : 'both') as StickerPriceMode,
         partId: clampStr(nextRepair.partId || '', 128),
         partCost: Math.max(0, nextRepair.partCost || 0),
         checks: (nextRepair.checks || []).slice(0, 20).map((c) => clampStr(c, 60)),
@@ -1091,6 +1125,9 @@ export async function updateRepairCloud(params: {
         imei: clampStr(nextRepair.imei || '', 64),
         issue: clampStr(nextRepair.issue, 400),
         price: Math.max(0, nextRepair.price),
+        priceDisplayMode: (['both', 'syp', 'usd', 'none'].includes(String(nextRepair.priceDisplayMode))
+          ? nextRepair.priceDisplayMode
+          : 'both') as StickerPriceMode,
         depositUsd: Math.max(0, nextRepair.depositUsd || 0),
         accessories: clampStr(nextRepair.accessories || '', 200),
         conditionNote: clampStr(nextRepair.conditionNote || '', 240),
@@ -1587,8 +1624,11 @@ export async function clearStoreCloud(params: {
     for (const rep of state.repairs) refs.push(doc(db, 'repairs', sanitizeDocId(rep.id)));
     for (const exp of state.expenses) refs.push(doc(db, 'expenses', sanitizeDocId(exp.id)));
     for (const d of state.debts) refs.push(doc(db, 'debts', sanitizeDocId(d.id)));
+    for (const pur of state.purchases || []) refs.push(doc(db, 'purchases', sanitizeDocId(pur.id)));
     if (!keepProducts) {
       for (const p of state.products) refs.push(doc(db, 'products', sanitizeDocId(p.id)));
+      for (const s of state.suppliers || []) refs.push(doc(db, 'suppliers', sanitizeDocId(s.id)));
+      for (const c of state.customers || []) refs.push(doc(db, 'customers', sanitizeDocId(c.id)));
     }
 
     for (let i = 0; i < refs.length; i += 400) {
@@ -1665,6 +1705,9 @@ export async function restoreBackupCloud(
           imei: clampStr(r.imei || '', 64),
           issue: clampStr(r.issue || 'صيانة', 400),
           price: Math.max(0, Number(r.price) || 0),
+          priceDisplayMode: (['both', 'syp', 'usd', 'none'].includes(String(r.priceDisplayMode))
+            ? r.priceDisplayMode
+            : 'both') as StickerPriceMode,
           depositUsd: Math.max(0, Number(r.depositUsd) || 0),
           accessories: clampStr(r.accessories || '', 200),
           conditionNote: clampStr(r.conditionNote || '', 240),
@@ -1765,6 +1808,74 @@ export async function restoreBackupCloud(
       });
     }
 
+    for (const sup of backup.suppliers || []) {
+      const id = sanitizeDocId(sup.id);
+      ops.push({
+        ref: doc(db, 'suppliers', id),
+        data: {
+          id,
+          name: clampStr(sup.name || 'مورد', 100),
+          phone: clampStr(sup.phone || '', 40),
+          company: clampStr(sup.company || '', 120),
+          address: clampStr(sup.address || '', 180),
+          notes: clampStr(sup.notes || '', 240),
+          createdByUid: sup.createdByUid || admin.uid,
+          createdAtMs: Math.max(1, Number(sup.createdAt) || Date.now()),
+          serverCreatedAt: serverTimestamp(),
+          serverUpdatedAt: serverTimestamp(),
+        },
+      });
+    }
+
+    for (const pur of backup.purchases || []) {
+      if (!Array.isArray(pur.items) || pur.items.length === 0) continue;
+      const id = sanitizeDocId(pur.id);
+      const total = Math.max(0, Number(pur.totalUsd) || 0);
+      const paid = Math.min(total, Math.max(0, Number(pur.paidUsd) || 0));
+      ops.push({
+        ref: doc(db, 'purchases', id),
+        data: {
+          id,
+          supplierId: sanitizeDocId(pur.supplierId || 'SUP-1'),
+          supplierName: clampStr(pur.supplierName || 'مورد', 100),
+          supplierPhone: clampStr(pur.supplierPhone || '', 40),
+          invoiceNumber: clampStr(pur.invoiceNumber || '', 64),
+          items: pur.items.slice(0, 100),
+          totalUsd: total,
+          paidUsd: paid,
+          paymentMethod: clampStr(pur.paymentMethod || 'كاش', 60),
+          payments: Array.isArray(pur.payments) ? pur.payments.slice(0, 50) : [],
+          deductFromDrawer: Boolean(pur.deductFromDrawer),
+          notes: clampStr(pur.notes || '', 240),
+          status: pur.status === 'cancelled' ? 'cancelled' : 'active',
+          createdByUid: pur.createdByUid || admin.uid,
+          createdByName: clampStr(pur.createdByName || admin.displayName, 80),
+          createdAtMs: Math.max(1, Number(pur.createdAt) || Date.now()),
+          serverCreatedAt: serverTimestamp(),
+          serverUpdatedAt: serverTimestamp(),
+        },
+      });
+    }
+
+    for (const cust of backup.customers || []) {
+      const id = sanitizeDocId(cust.id);
+      ops.push({
+        ref: doc(db, 'customers', id),
+        data: {
+          id,
+          name: clampStr(cust.name || 'زبون', 100),
+          phone: clampStr(cust.phone || '', 40),
+          notes: clampStr(cust.notes || '', 300),
+          vip: Boolean(cust.vip),
+          updatedByUid: cust.updatedByUid || admin.uid,
+          createdAtMs: Math.max(1, Number(cust.createdAt) || Date.now()),
+          updatedAtMs: Math.max(1, Number(cust.updatedAt) || Date.now()),
+          serverCreatedAt: serverTimestamp(),
+          serverUpdatedAt: serverTimestamp(),
+        },
+      });
+    }
+
     for (let i = 0; i < ops.length; i += 400) {
       const batch = writeBatch(db);
       for (const op of ops.slice(i, i + 400)) {
@@ -1828,5 +1939,355 @@ export async function batchAdjustStockCloud(params: {
     await setDoc(doc(db, 'auditLogs', logPayload.id), logPayload);
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, 'products/batch-audit');
+  }
+}
+
+export async function upsertSupplierCloud(
+  supplier: Supplier,
+  isNew: boolean,
+  admin: StaffUser
+): Promise<void> {
+  const id = sanitizeDocId(supplier.id);
+  const ref = doc(db, 'suppliers', id);
+  try {
+    const batch = writeBatch(db);
+    if (isNew) {
+      batch.set(ref, {
+        id,
+        name: clampStr(supplier.name, 100) || 'مورد',
+        phone: clampStr(supplier.phone || '', 40),
+        company: clampStr(supplier.company || '', 120),
+        address: clampStr(supplier.address || '', 180),
+        notes: clampStr(supplier.notes || '', 240),
+        createdByUid: admin.uid,
+        createdAtMs: supplier.createdAt || Date.now(),
+        serverCreatedAt: serverTimestamp(),
+        serverUpdatedAt: serverTimestamp(),
+      });
+    } else {
+      batch.update(ref, {
+        name: clampStr(supplier.name, 100) || 'مورد',
+        phone: clampStr(supplier.phone || '', 40),
+        company: clampStr(supplier.company || '', 120),
+        address: clampStr(supplier.address || '', 180),
+        notes: clampStr(supplier.notes || '', 240),
+        serverUpdatedAt: serverTimestamp(),
+      });
+    }
+    const logPayload = buildAuditPayload({
+      actorUid: admin.uid,
+      actorName: admin.displayName,
+      actorRole: admin.role,
+      action: isNew ? 'CREATE_SUPPLIER' : 'UPDATE_SUPPLIER',
+      targetId: id,
+      summary: `${isNew ? 'إضافة مورد' : 'تعديل بيانات مورد'}: ${supplier.name}`,
+    });
+    batch.set(doc(db, 'auditLogs', logPayload.id), logPayload);
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `suppliers/${id}`);
+  }
+}
+
+export async function deleteSupplierCloud(supplier: Supplier, admin: StaffUser): Promise<void> {
+  const id = sanitizeDocId(supplier.id);
+  try {
+    const batch = writeBatch(db);
+    batch.delete(doc(db, 'suppliers', id));
+    const logPayload = buildAuditPayload({
+      actorUid: admin.uid,
+      actorName: admin.displayName,
+      actorRole: admin.role,
+      action: 'DELETE_SUPPLIER',
+      targetId: id,
+      summary: `حذف مورد: ${supplier.name}`,
+    });
+    batch.set(doc(db, 'auditLogs', logPayload.id), logPayload);
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `suppliers/${id}`);
+  }
+}
+
+export async function createPurchaseCloud(params: {
+  purchase: PurchaseOrder;
+  existingProducts: Product[];
+  newProductsToCreate: Product[];
+  updateProductCost: boolean;
+  expenseRecord: Expense | null;
+  admin: StaffUser;
+}): Promise<void> {
+  const {
+    purchase,
+    existingProducts,
+    newProductsToCreate,
+    updateProductCost,
+    expenseRecord,
+    admin,
+  } = params;
+  const purId = sanitizeDocId(purchase.id);
+  try {
+    const batch = writeBatch(db);
+
+    batch.set(doc(db, 'purchases', purId), {
+      id: purId,
+      supplierId: sanitizeDocId(purchase.supplierId),
+      supplierName: clampStr(purchase.supplierName, 100) || 'مورد',
+      supplierPhone: clampStr(purchase.supplierPhone || '', 40),
+      invoiceNumber: clampStr(purchase.invoiceNumber || '', 64),
+      items: purchase.items.slice(0, 100),
+      totalUsd: Math.max(0, Number(purchase.totalUsd) || 0),
+      paidUsd: Math.min(
+        Math.max(0, Number(purchase.totalUsd) || 0),
+        Math.max(0, Number(purchase.paidUsd) || 0)
+      ),
+      paymentMethod: clampStr(purchase.paymentMethod, 60) || 'كاش',
+      payments: (purchase.payments || []).slice(0, 50),
+      deductFromDrawer: Boolean(purchase.deductFromDrawer),
+      notes: clampStr(purchase.notes || '', 240),
+      status: 'active',
+      createdByUid: admin.uid,
+      createdByName: clampStr(admin.displayName, 80),
+      createdAtMs: purchase.createdAt || Date.now(),
+      serverCreatedAt: serverTimestamp(),
+      serverUpdatedAt: serverTimestamp(),
+    });
+
+    const newMap = new Map(newProductsToCreate.map((np) => [np.id, np]));
+    const stockAddByProd = new Map<string, { qty: number; unitCostUsd: number }>();
+    for (const item of purchase.items) {
+      const prev = stockAddByProd.get(item.productId) || { qty: 0, unitCostUsd: item.unitCostUsd };
+      stockAddByProd.set(item.productId, {
+        qty: prev.qty + Math.max(0, item.qty),
+        unitCostUsd: item.unitCostUsd,
+      });
+    }
+
+    for (const [prodId, info] of stockAddByProd.entries()) {
+      const np = newMap.get(prodId);
+      const pid = sanitizeDocId(prodId);
+      if (np) {
+        batch.set(doc(db, 'products', pid), {
+          id: pid,
+          barcode: clampStr(np.barcode, 64) || pid,
+          name: clampStr(np.name, 140) || 'صنف',
+          category: clampStr(np.category || 'عام', 60),
+          cost: Math.max(0, Number(info.unitCostUsd || np.cost) || 0),
+          price: Math.max(0, Number(np.price) || 0),
+          stock: Math.max(0, Math.round(info.qty)),
+          updatedByUid: admin.uid,
+          serverCreatedAt: serverTimestamp(),
+          serverUpdatedAt: serverTimestamp(),
+        });
+      } else {
+        const existing = existingProducts.find((p) => p.id === prodId);
+        if (existing) {
+          const updateFields: Record<string, unknown> = {
+            stock: existing.stock + Math.max(0, Math.round(info.qty)),
+            updatedByUid: admin.uid,
+            serverUpdatedAt: serverTimestamp(),
+          };
+          if (updateProductCost && info.unitCostUsd > 0) {
+            updateFields.cost = Number(info.unitCostUsd);
+          }
+          batch.update(doc(db, 'products', pid), updateFields);
+        }
+      }
+    }
+
+    if (expenseRecord && expenseRecord.amount > 0) {
+      const expId = sanitizeDocId(expenseRecord.id);
+      batch.set(doc(db, 'expenses', expId), {
+        id: expId,
+        title: clampStr(expenseRecord.title, 140),
+        amount: Math.max(0.01, Number(expenseRecord.amount)),
+        createdByUid: admin.uid,
+        createdByName: clampStr(admin.displayName, 80),
+        createdAtMs: expenseRecord.createdAt || Date.now(),
+        serverCreatedAt: serverTimestamp(),
+        serverUpdatedAt: serverTimestamp(),
+      });
+    }
+
+    const logPayload = buildAuditPayload({
+      actorUid: admin.uid,
+      actorName: admin.displayName,
+      actorRole: admin.role,
+      action: 'CREATE_PURCHASE',
+      targetId: purId,
+      summary: `فاتورة شراء ${purId} من ${purchase.supplierName} (${purchase.items.length} أصناف) — المدفوع $${purchase.paidUsd.toFixed(2)} من $${purchase.totalUsd.toFixed(2)}`,
+      amountUsd: -purchase.paidUsd,
+    });
+    batch.set(doc(db, 'auditLogs', logPayload.id), logPayload);
+
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `purchases/${purId}`);
+  }
+}
+
+export async function recordPurchasePaymentCloud(params: {
+  purchase: PurchaseOrder;
+  paymentUsd: number;
+  method: string;
+  note: string;
+  expenseRecord: Expense | null;
+  admin: StaffUser;
+}): Promise<void> {
+  const { purchase, paymentUsd, method, note, expenseRecord, admin } = params;
+  const purId = sanitizeDocId(purchase.id);
+  const nextPaid = Math.min(purchase.totalUsd, Number((purchase.paidUsd + paymentUsd).toFixed(4)));
+  const entry: PurchasePayment = {
+    id: sanitizeDocId(`PP-${Date.now()}`),
+    amountUsd: Number(paymentUsd.toFixed(4)),
+    method: clampStr(method || 'كاش', 40),
+    note: clampStr(note || 'دفعة للمورد', 100),
+    actorName: clampStr(admin.displayName, 80),
+    createdAt: Date.now(),
+  };
+  const nextPayments = [...(purchase.payments || []), entry].slice(-50);
+
+  try {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'purchases', purId), {
+      paidUsd: nextPaid,
+      payments: nextPayments,
+      serverUpdatedAt: serverTimestamp(),
+    });
+    if (expenseRecord && expenseRecord.amount > 0) {
+      const expId = sanitizeDocId(expenseRecord.id);
+      batch.set(doc(db, 'expenses', expId), {
+        id: expId,
+        title: clampStr(expenseRecord.title, 140),
+        amount: Math.max(0.01, Number(expenseRecord.amount)),
+        createdByUid: admin.uid,
+        createdByName: clampStr(admin.displayName, 80),
+        createdAtMs: expenseRecord.createdAt || Date.now(),
+        serverCreatedAt: serverTimestamp(),
+        serverUpdatedAt: serverTimestamp(),
+      });
+    }
+    const logPayload = buildAuditPayload({
+      actorUid: admin.uid,
+      actorName: admin.displayName,
+      actorRole: admin.role,
+      action: 'SUPPLIER_PAYMENT',
+      targetId: purId,
+      summary: `تسديد دفعة للمورد ${purchase.supplierName} (${purId}): $${paymentUsd.toFixed(2)}`,
+      amountUsd: -paymentUsd,
+    });
+    batch.set(doc(db, 'auditLogs', logPayload.id), logPayload);
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `purchases/${purId}`);
+  }
+}
+
+export async function cancelPurchaseCloud(params: {
+  purchase: PurchaseOrder;
+  products: Product[];
+  admin: StaffUser;
+}): Promise<void> {
+  const { purchase, products, admin } = params;
+  const purId = sanitizeDocId(purchase.id);
+  try {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'purchases', purId), {
+      status: 'cancelled',
+      serverUpdatedAt: serverTimestamp(),
+    });
+    for (const item of purchase.items) {
+      const prod = products.find((p) => p.id === item.productId);
+      if (prod) {
+        batch.update(doc(db, 'products', sanitizeDocId(prod.id)), {
+          stock: Math.max(0, prod.stock - Math.max(0, item.qty)),
+          updatedByUid: admin.uid,
+          serverUpdatedAt: serverTimestamp(),
+        });
+      }
+    }
+    const logPayload = buildAuditPayload({
+      actorUid: admin.uid,
+      actorName: admin.displayName,
+      actorRole: admin.role,
+      action: 'CANCEL_PURCHASE',
+      targetId: purId,
+      summary: `إلغاء فاتورة شراء ${purId} من ${purchase.supplierName} وعكس الكميات`,
+    });
+    batch.set(doc(db, 'auditLogs', logPayload.id), logPayload);
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `purchases/${purId}`);
+  }
+}
+
+export async function upsertCustomerCloud(
+  customer: CustomerProfile,
+  isNew: boolean,
+  staff: StaffUser
+): Promise<void> {
+  const id = sanitizeDocId(customer.id);
+  const ref = doc(db, 'customers', id);
+  try {
+    const batch = writeBatch(db);
+    if (isNew) {
+      batch.set(ref, {
+        id,
+        name: clampStr(customer.name, 100) || 'زبون',
+        phone: clampStr(customer.phone || '', 40),
+        notes: clampStr(customer.notes || '', 300),
+        vip: Boolean(customer.vip),
+        updatedByUid: staff.uid,
+        createdAtMs: customer.createdAt || Date.now(),
+        updatedAtMs: customer.updatedAt || Date.now(),
+        serverCreatedAt: serverTimestamp(),
+        serverUpdatedAt: serverTimestamp(),
+      });
+    } else {
+      batch.update(ref, {
+        name: clampStr(customer.name, 100) || 'زبون',
+        phone: clampStr(customer.phone || '', 40),
+        notes: clampStr(customer.notes || '', 300),
+        vip: Boolean(customer.vip),
+        updatedByUid: staff.uid,
+        updatedAtMs: Date.now(),
+        serverUpdatedAt: serverTimestamp(),
+      });
+    }
+    const logPayload = buildAuditPayload({
+      actorUid: staff.uid,
+      actorName: staff.displayName,
+      actorRole: staff.role,
+      action: isNew ? 'CREATE_CUSTOMER' : 'UPDATE_CUSTOMER',
+      targetId: id,
+      summary: `${isNew ? 'إضافة ملف زبون' : 'تحديث ملف زبون'}: ${customer.name}`,
+    });
+    batch.set(doc(db, 'auditLogs', logPayload.id), logPayload);
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `customers/${id}`);
+  }
+}
+
+export async function deleteCustomerCloud(
+  customer: CustomerProfile,
+  admin: StaffUser
+): Promise<void> {
+  const id = sanitizeDocId(customer.id);
+  try {
+    const batch = writeBatch(db);
+    batch.delete(doc(db, 'customers', id));
+    const logPayload = buildAuditPayload({
+      actorUid: admin.uid,
+      actorName: admin.displayName,
+      actorRole: admin.role,
+      action: 'DELETE_CUSTOMER',
+      targetId: id,
+      summary: `حذف ملف الزبون: ${customer.name}`,
+    });
+    batch.set(doc(db, 'auditLogs', logPayload.id), logPayload);
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `customers/${id}`);
   }
 }

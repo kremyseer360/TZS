@@ -54,6 +54,8 @@ const NAV_TABS: { id: TabId; label: string; roles: StaffRole[] }[] = [
   { id: 'repairs', label: 'مركز الصيانة', roles: ['admin', 'cashier', 'technician'] },
   { id: 'inventory', label: 'المستودع والباركود', roles: ['admin', 'cashier', 'technician'] },
   { id: 'invoices', label: 'الفواتير والضمانات', roles: ['admin', 'cashier'] },
+  { id: 'customers', label: 'ملف الزبائن', roles: ['admin', 'cashier'] },
+  { id: 'purchases', label: 'الموردون والمشتريات', roles: ['admin'] },
   { id: 'finance', label: 'الصندوق والجرد', roles: ['admin', 'cashier'] },
   { id: 'team', label: 'الموظفون والمراقبة', roles: ['admin'] },
   { id: 'settings', label: 'الهوية والطابعات والسحابة', roles: ['admin'] },
@@ -120,6 +122,9 @@ export const Header: React.FC<HeaderProps> = ({
     (r) => r.status !== 'تم التسليم' && r.status !== 'ملغي'
   ).length;
   const lowStockCount = state.products.filter((p) => p.stock <= 3).length;
+  const unpaidPurchasesCount = state.purchases.filter(
+    (p) => p.status !== 'cancelled' && p.totalUsd - p.paidUsd > 0.005
+  ).length;
   const visibleTabs = NAV_TABS.filter((t) => t.roles.includes(staff.role));
 
   return (
@@ -443,6 +448,15 @@ export const Header: React.FC<HeaderProps> = ({
                     }`}
                   >
                     {lowStockCount}
+                  </span>
+                )}
+                {tab.id === 'purchases' && unpaidPurchasesCount > 0 && (
+                  <span
+                    className={`font-mono tabular-nums text-[10px] font-extrabold px-1.5 py-0.2 rounded ${
+                      isActive ? 'bg-amber-400 text-[#0B1026]' : 'bg-amber-100 text-amber-800'
+                    }`}
+                  >
+                    {unpaidPurchasesCount}
                   </span>
                 )}
               </button>

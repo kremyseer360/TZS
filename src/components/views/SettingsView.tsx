@@ -1,9 +1,12 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   Activity,
   CheckCircle2,
+  Clock,
   Cloud,
   Download,
+  FileSpreadsheet,
+  FolderOpen,
   MonitorDown,
   Printer,
   RefreshCw,
@@ -15,7 +18,20 @@ import {
   Volume2,
   Wifi,
 } from 'lucide-react';
-import type { ReceiptConfig, StaffUser, StoreState, ThermalLogoMode } from '../../types';
+import type { AutoBackupSettings, ReceiptConfig, StaffUser, StoreState, ThermalLogoMode } from '../../types';
+import {
+  deleteAutoBackupSnapshot,
+  exportDebtsCsv,
+  exportExpensesCsv,
+  exportInvoicesCsv,
+  exportPurchasesCsv,
+  exportRepairsCsv,
+  listAutoBackupSnapshots,
+  loadAutoBackupConfig,
+  saveAutoBackupConfig,
+  saveAutoBackupSnapshot,
+  type AutoBackupSnapshot,
+} from '../../utils/autoBackup';
 import type { CloudSyncReport } from '../../utils/cloudSync';
 import {
   getScreenLogoUrl,
@@ -50,7 +66,9 @@ interface SettingsViewProps {
   onPrintTestSticker: (cfg: ReceiptConfig) => void;
   onExportBackup: () => void;
   onImportBackup: (file: File) => void;
+  onRestoreBackupJson: (jsonStr: string) => Promise<void>;
   onRequestResetDemo: () => void;
+  onNotify: (msg: string, tone?: 'ok' | 'warn') => void;
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
@@ -66,7 +84,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onPrintTestSticker,
   onExportBackup,
   onImportBackup,
+  onRestoreBackupJson,
   onRequestResetDemo,
+  onNotify,
 }) => {
   const [cfg, setCfg] = useState<ReceiptConfig>(state.receiptCfg);
   const [previewHtml, setPreviewHtml] = useState('');
@@ -77,7 +97,22 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [checkingBridge, setCheckingBridge] = useState(false);
   const [calibratingZebra, setCalibratingZebra] = useState(false);
   const [zebraFeedback, setZebraFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+  const [autoBackupCfg, setAutoBackupCfg] = useState<AutoBackupSettings>(() =>
+    loadAutoBackupConfig()
+  );
+  const [snapshots, setSnapshots] = useState<AutoBackupSnapshot[]>([]);
+  const [creatingSnapshot, setCreatingSnapshot] = useState(false);
   const isDesktopExe = isDesktopExeApp();
+
+  const refreshSnapshots = useCallback(async () => {
+    const list = await listAutoBackupSnapshots();
+    setSnapshots(list);
+    setAutoBackupCfg(loadAutoBackupConfig());
+  }, []);
+
+  useEffect(() => {
+    void refreshSnapshots();
+  }, [refreshSnapshots]);
 
   useEffect(() => {
     setCfg(state.receiptCfg);
@@ -103,6 +138,36 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       savePrinterBridgeConfig(next);
       return next;
     });
+  };
+
+  const updateAutoBackupCfg = (patch: Partial<AutoBackupSettings>) => {
+    setAutoBackupCfg((prev) => {
+      const next = { ...prev, ...patch };
+      saveAutoBackupConfig(next);
+      return next;
+    });
+  };
+
+  const handleManualSnapshot = async () => {
+    setCreatingSnapshot(true);
+    try {
+      await saveAutoBackupSnapshot(state, 'manual');
+      await refreshSnapshots();
+      playAccountingSound('payment_ok');
+      onNotify('تم حفظ نسخة احتياطية فورية محلياً بنجاح');
+    } finally {
+      setCreatingSnapshot(false);
+    }
+  };
+
+  const handleDownloadSnapshot = (snap: AutoBackupSnapshot) => {
+    const blob = new Blob([snap.dataJson], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `TZS_Backup_${new Date(snap.createdAt).toISOString().slice(0, 16).replace(':', '-')}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
   };
 
   const handleCalibrateZebra = async () => {
@@ -567,7 +632,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     <div className="text-[11px] text-slate-700 font-mono" dir="ltr">
                       Project: {syncReport.projectId} | DB: {syncReport.databaseId}
                     </div>
-                    <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 pt-1 text-center">
+                    <div className="grid grid-cols-3 sm:grid-cols-5 gap-2 pt-1 text-center">
                       <div className="bg-white rounded-lg p-1.5 border border-emerald-200/70">
                         <div className="text-[10px] text-slate-500">الأصناف</div>
                         <div className="font-black text-[#151942] tabular-nums">{syncReport.counts.products}</div>
@@ -587,6 +652,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       <div className="bg-white rounded-lg p-1.5 border border-emerald-200/70">
                         <div className="text-[10px] text-slate-500">الديون</div>
                         <div className="font-black text-[#151942] tabular-nums">{syncReport.counts.debts}</div>
+                      </div>
+                      <div className="bg-white rounded-lg p-1.5 border border-emerald-200/70">
+                        <div className="text-[10px] text-slate-500">الموردون</div>
+                        <div className="font-black text-[#151942] tabular-nums">{syncReport.counts.suppliers}</div>
+                      </div>
+                      <div className="bg-white rounded-lg p-1.5 border border-emerald-200/70">
+                        <div className="text-[10px] text-slate-500">المشتريات</div>
+                        <div className="font-black text-[#151942] tabular-nums">{syncReport.counts.purchases}</div>
+                      </div>
+                      <div className="bg-white rounded-lg p-1.5 border border-emerald-200/70">
+                        <div className="text-[10px] text-slate-500">الزبائن</div>
+                        <div className="font-black text-[#151942] tabular-nums">{syncReport.counts.customers}</div>
                       </div>
                       <div className="bg-white rounded-lg p-1.5 border border-emerald-200/70">
                         <div className="text-[10px] text-slate-500">الموظفون</div>
@@ -1048,6 +1125,203 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <Trash2 className="w-3.5 h-3.5" />
               <span>تصفير البيانات وبدء العمل الفعلي</span>
             </button>
+          </div>
+        </div>
+
+        {/* Scheduled Auto-Backup & Comprehensive CSV/Excel Exports */}
+        <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
+            <div>
+              <h3 className="font-extrabold text-base text-[#151942] flex items-center gap-1.5">
+                <Clock className="w-4 h-4 text-emerald-600" />
+                <span>النسخ الاحتياطي المجدول وتصدير تقارير Excel (CSV)</span>
+              </h3>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                {isDesktopExe
+                  ? 'تحفظ اللقطات تلقائياً داخل المتصفح وفي مجلد backups على جهاز الكمبيوتر لضمان عدم ضياع أي بيانات.'
+                  : 'يحفظ النظام لقطات مجدولة داخل المتصفح تلقائياً مع إمكانية التنزيل والاستعادة الفورية.'}
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              {isDesktopExe && (
+                <button
+                  type="button"
+                  onClick={() => void window.tzsDesktop?.openBackupsFolder?.()}
+                  className="bg-slate-100 hover:bg-slate-200 text-slate-800 px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                >
+                  <FolderOpen className="w-3.5 h-3.5" />
+                  <span>فتح مجلد النسخ الاحتياطي</span>
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={creatingSnapshot}
+                onClick={() => void handleManualSnapshot()}
+                className="bg-[#151942] hover:bg-[#232966] disabled:opacity-50 text-white px-3.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+              >
+                <Save className="w-3.5 h-3.5" />
+                <span>{creatingSnapshot ? 'جاري الحفظ...' : 'أخذ نسخة فورية الآن'}</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-3 text-xs">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-center">
+              <label className="flex items-center gap-2 font-bold text-[#151942] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={autoBackupCfg.enabled}
+                  onChange={(e) => updateAutoBackupCfg({ enabled: e.target.checked })}
+                  className="accent-purple-600"
+                />
+                <span>تفعيل النسخ التلقائي الدوري</span>
+              </label>
+
+              <div className="flex items-center gap-2">
+                <span className="font-bold text-slate-600 whitespace-nowrap">التكرار:</span>
+                <select
+                  value={autoBackupCfg.intervalHours}
+                  disabled={!autoBackupCfg.enabled}
+                  onChange={(e) =>
+                    updateAutoBackupCfg({
+                      intervalHours: (parseInt(e.target.value, 10) || 12) as AutoBackupSettings['intervalHours'],
+                    })
+                  }
+                  className="flex-1 p-1.5 border border-slate-200 rounded-lg bg-white font-bold disabled:opacity-50"
+                >
+                  <option value={6}>كل 6 ساعات</option>
+                  <option value={12}>كل 12 ساعة</option>
+                  <option value={24}>يومياً (كل 24 ساعة)</option>
+                  <option value={0}>إيقاف المؤقت الدوري</option>
+                </select>
+              </div>
+
+              <label className="flex items-center gap-2 font-bold text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={autoBackupCfg.onShiftClose}
+                  onChange={(e) => updateAutoBackupCfg({ onShiftClose: e.target.checked })}
+                  className="accent-purple-600"
+                />
+                <span>نسخة تلقائية عند إغلاق الوردية</span>
+              </label>
+            </div>
+
+            {autoBackupCfg.lastBackupAt && (
+              <div className="text-[11px] text-emerald-700 font-bold">
+                آخر نسخة تلقائية محفوظة:{' '}
+                {new Date(autoBackupCfg.lastBackupAt).toLocaleString('ar-SY')}
+              </div>
+            )}
+
+            <div className="space-y-1.5 max-h-48 overflow-y-auto pt-1">
+              {snapshots.length === 0 ? (
+                <div className="text-center py-4 text-slate-400">
+                  لا توجد لقطات محفوظة محلياً بعد — اضغط "أخذ نسخة فورية الآن" لإنشاء أول لقطة.
+                </div>
+              ) : (
+                snapshots.map((snap) => (
+                  <div
+                    key={snap.id}
+                    className="bg-white border border-slate-200 rounded-lg px-3 py-2 flex flex-wrap items-center justify-between gap-2"
+                  >
+                    <div>
+                      <div className="font-bold text-[#151942] flex items-center gap-2">
+                        <span>{new Date(snap.createdAt).toLocaleString('ar-SY')}</span>
+                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-purple-100 text-purple-800 font-extrabold">
+                          {snap.trigger === 'shift_close'
+                            ? 'إغلاق وردية'
+                            : snap.trigger === 'manual'
+                            ? 'يدوية'
+                            : 'مجدولة'}
+                        </span>
+                      </div>
+                      <div className="text-[10px] text-slate-500 tabular-nums">
+                        {snap.summary.products} صنف · {snap.summary.invoices} فاتورة ·{' '}
+                        {snap.summary.repairs} صيانة · {snap.summary.purchases} شراء
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => handleDownloadSnapshot(snap)}
+                        className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-[11px] flex items-center gap-1 cursor-pointer"
+                      >
+                        <Download className="w-3 h-3" />
+                        <span>تنزيل</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void onRestoreBackupJson(snap.dataJson)}
+                        className="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-bold text-[11px] cursor-pointer"
+                      >
+                        استعادة
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void deleteAutoBackupSnapshot(snap.id).then(() => refreshSnapshots());
+                        }}
+                        className="p-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 cursor-pointer"
+                        title="حذف اللقطة"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                      </button>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+
+          {/* Comprehensive CSV Exports */}
+          <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-2 text-xs">
+            <div className="font-extrabold text-[#151942] flex items-center gap-1.5">
+              <FileSpreadsheet className="w-4 h-4 text-emerald-700" />
+              <span>تصدير جداول البيانات الشاملة إلى Excel (CSV UTF-8):</span>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => exportInvoicesCsv(state.invoices, state.settings.exchangeRate)}
+                className="px-3 py-1.5 bg-white border border-slate-200 hover:border-cyan-500 rounded-xl font-bold flex items-center gap-1.5 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5 text-purple-700" />
+                <span>الفواتير ({state.invoices.length})</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => exportRepairsCsv(state.repairs, state.settings.exchangeRate)}
+                className="px-3 py-1.5 bg-white border border-slate-200 hover:border-cyan-500 rounded-xl font-bold flex items-center gap-1.5 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5 text-cyan-700" />
+                <span>الصيانة ({state.repairs.length})</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => exportPurchasesCsv(state.purchases, state.settings.exchangeRate)}
+                className="px-3 py-1.5 bg-white border border-slate-200 hover:border-cyan-500 rounded-xl font-bold flex items-center gap-1.5 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5 text-emerald-700" />
+                <span>المشتريات ({state.purchases.length})</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => exportExpensesCsv(state.expenses, state.settings.exchangeRate)}
+                className="px-3 py-1.5 bg-white border border-slate-200 hover:border-cyan-500 rounded-xl font-bold flex items-center gap-1.5 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5 text-rose-600" />
+                <span>المصاريف ({state.expenses.length})</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => exportDebtsCsv(state.debts, state.settings.exchangeRate)}
+                className="px-3 py-1.5 bg-white border border-slate-200 hover:border-cyan-500 rounded-xl font-bold flex items-center gap-1.5 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5 text-amber-700" />
+                <span>الديون ({state.debts.length})</span>
+              </button>
+            </div>
           </div>
         </div>
       </div>

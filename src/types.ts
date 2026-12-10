@@ -4,6 +4,8 @@ export type TabId =
   | 'repairs'
   | 'inventory'
   | 'invoices'
+  | 'customers'
+  | 'purchases'
   | 'finance'
   | 'team'
   | 'settings';
@@ -69,6 +71,7 @@ export interface RepairOrder {
   imei: string;
   issue: string;
   price: number;
+  priceDisplayMode?: StickerPriceMode;
   depositUsd?: number;
   accessories?: string;
   conditionNote?: string;
@@ -140,6 +143,72 @@ export interface Debt {
   createdAt: number;
 }
 
+export interface Supplier {
+  id: string;
+  name: string;
+  phone: string;
+  company?: string;
+  address?: string;
+  notes?: string;
+  createdByUid?: string;
+  createdAt: number;
+}
+
+export interface PurchaseItem {
+  productId: string;
+  barcode: string;
+  name: string;
+  qty: number;
+  unitCostUsd: number;
+  totalCostUsd: number;
+}
+
+export interface PurchasePayment {
+  id: string;
+  amountUsd: number;
+  method: string;
+  note: string;
+  actorName: string;
+  createdAt: number;
+}
+
+export interface PurchaseOrder {
+  id: string;
+  supplierId: string;
+  supplierName: string;
+  supplierPhone?: string;
+  invoiceNumber?: string;
+  items: PurchaseItem[];
+  totalUsd: number;
+  paidUsd: number;
+  paymentMethod: string;
+  payments: PurchasePayment[];
+  deductFromDrawer?: boolean;
+  notes?: string;
+  status: 'active' | 'cancelled';
+  createdByUid?: string;
+  createdByName?: string;
+  createdAt: number;
+}
+
+export interface CustomerProfile {
+  id: string;
+  name: string;
+  phone: string;
+  notes?: string;
+  vip?: boolean;
+  updatedByUid?: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface AutoBackupSettings {
+  enabled: boolean;
+  intervalHours: 0 | 6 | 12 | 24;
+  onShiftClose: boolean;
+  lastBackupAt: number | null;
+}
+
 export interface ShiftRecord {
   id: string;
   openedByUid: string;
@@ -207,6 +276,9 @@ export interface StoreState {
   invoices: Invoice[];
   expenses: Expense[];
   debts: Debt[];
+  suppliers: Supplier[];
+  purchases: PurchaseOrder[];
+  customers: CustomerProfile[];
 }
 
 export interface DailyStats {

@@ -306,7 +306,7 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'id', 'custName', 'custPhone', 'device', 'imei', 'issue', 'price',
-          'depositUsd', 'accessories', 'conditionNote', 'estimatedDelivery',
+          'priceDisplayMode', 'depositUsd', 'accessories', 'conditionNote', 'estimatedDelivery',
           'partId', 'partCost', 'passcode', 'pattern', 'checks', 'status',
           'billedInvoiceId', 'warrantyDays', 'assignedTech',
           'createdByUid', 'createdByName', 'createdAtMs', 'serverCreatedAt', 'serverUpdatedAt'
@@ -318,6 +318,7 @@ service cloud.firestore {
         (!('imei' in data) || (data.imei is string && data.imei.size() <= 64)) &&
         data.issue is string && data.issue.size() >= 1 && data.issue.size() <= 400 &&
         isValidNum(data.price) && data.price >= 0 &&
+        (!('priceDisplayMode' in data) || data.priceDisplayMode in ['both', 'syp', 'usd', 'none']) &&
         isValidNum(data.depositUsd) && data.depositUsd >= 0 &&
         isValidNum(data.partCost) && data.partCost >= 0 &&
         (!('accessories' in data) || (data.accessories is string && data.accessories.size() <= 200)) &&
@@ -371,7 +372,7 @@ service cloud.firestore {
                 isTechnician() &&
                 incoming().status != 'تم التسليم' &&
                 incoming().diff(existing()).affectedKeys().hasOnly([
-                  'status', 'issue', 'price', 'partId', 'partCost', 'checks',
+                  'status', 'issue', 'price', 'priceDisplayMode', 'partId', 'partCost', 'checks',
                   'accessories', 'conditionNote', 'estimatedDelivery', 'assignedTech', 'serverUpdatedAt'
                 ])
               )
@@ -617,6 +618,135 @@ service cloud.firestore {
         incoming().actorUid == request.auth.uid &&
         incoming().serverCreatedAt == request.time;
       allow update, delete: if false;
+    }
+
+    // 13. Suppliers (Admin-only wholesale directory)
+    function isValidSupplier(data) {
+      return data.keys().hasAll(['id', 'name', 'createdByUid', 'createdAtMs', 'serverCreatedAt', 'serverUpdatedAt']) &&
+        data.keys().hasOnly(['id', 'name', 'phone', 'company', 'address', 'notes', 'createdByUid', 'createdAtMs', 'serverCreatedAt', 'serverUpdatedAt']) &&
+        isValidId(data.id) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+        (!('phone' in data) || (data.phone is string && data.phone.size() <= 40)) &&
+        (!('company' in data) || (data.company is string && data.company.size() <= 120)) &&
+        (!('address' in data) || (data.address is string && data.address.size() <= 180)) &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 240)) &&
+        data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 &&
+        isValidNum(data.createdAtMs) && data.createdAtMs > 0 &&
+        data.serverCreatedAt is timestamp &&
+        data.serverUpdatedAt is timestamp;
+    }
+
+    match /suppliers/{supplierId} {
+      allow get: if isValidId(supplierId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(supplierId) &&
+        isAdmin() &&
+        isValidSupplier(incoming()) &&
+        incoming().id == supplierId &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().serverCreatedAt == request.time &&
+        incoming().serverUpdatedAt == request.time;
+      allow update: if isValidId(supplierId) &&
+        isAdmin() &&
+        isValidSupplier(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdByUid == existing().createdByUid &&
+        incoming().createdAtMs == existing().createdAtMs &&
+        incoming().serverCreatedAt == existing().serverCreatedAt &&
+        incoming().serverUpdatedAt == request.time;
+      allow delete: if isValidId(supplierId) && isAdmin();
+    }
+
+    // 14. Purchase Orders (Admin-only supplier invoices & payables)
+    function isValidPurchaseOrder(data) {
+      return data.keys().hasAll([
+          'id', 'supplierId', 'supplierName', 'items', 'totalUsd', 'paidUsd',
+          'paymentMethod', 'payments', 'status', 'createdByUid', 'createdAtMs',
+          'serverCreatedAt', 'serverUpdatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'supplierId', 'supplierName', 'supplierPhone', 'invoiceNumber',
+          'items', 'totalUsd', 'paidUsd', 'paymentMethod', 'payments',
+          'deductFromDrawer', 'notes', 'status',
+          'createdByUid', 'createdByName', 'createdAtMs', 'serverCreatedAt', 'serverUpdatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.supplierId is string && data.supplierId.size() >= 1 && data.supplierId.size() <= 128 &&
+        data.supplierName is string && data.supplierName.size() >= 1 && data.supplierName.size() <= 100 &&
+        (!('supplierPhone' in data) || (data.supplierPhone is string && data.supplierPhone.size() <= 40)) &&
+        (!('invoiceNumber' in data) || (data.invoiceNumber is string && data.invoiceNumber.size() <= 64)) &&
+        data.items is list && data.items.size() >= 1 && data.items.size() <= 100 && data.items[0] is map &&
+        isValidNum(data.totalUsd) && data.totalUsd >= 0 &&
+        isValidNum(data.paidUsd) && data.paidUsd >= 0 && data.paidUsd <= data.totalUsd &&
+        data.paymentMethod is string && data.paymentMethod.size() >= 1 && data.paymentMethod.size() <= 60 &&
+        data.payments is list && data.payments.size() <= 50 &&
+        (data.payments.size() == 0 || data.payments[0] is map) &&
+        (!('deductFromDrawer' in data) || data.deductFromDrawer is bool) &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 240)) &&
+        data.status in ['active', 'cancelled'] &&
+        data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 &&
+        (!('createdByName' in data) || (data.createdByName is string && data.createdByName.size() <= 80)) &&
+        isValidNum(data.createdAtMs) && data.createdAtMs > 0 &&
+        data.serverCreatedAt is timestamp &&
+        data.serverUpdatedAt is timestamp;
+    }
+
+    match /purchases/{purchaseId} {
+      allow get: if isValidId(purchaseId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(purchaseId) &&
+        isAdmin() &&
+        isValidPurchaseOrder(incoming()) &&
+        incoming().id == purchaseId &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().serverCreatedAt == request.time &&
+        incoming().serverUpdatedAt == request.time;
+      allow update: if isValidId(purchaseId) &&
+        isAdmin() &&
+        isValidPurchaseOrder(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdByUid == existing().createdByUid &&
+        incoming().createdAtMs == existing().createdAtMs &&
+        incoming().serverCreatedAt == existing().serverCreatedAt &&
+        incoming().serverUpdatedAt == request.time;
+      allow delete: if isValidId(purchaseId) && isAdmin();
+    }
+
+    // 15. Customer CRM Profiles
+    function isValidCustomerProfile(data) {
+      return data.keys().hasAll(['id', 'name', 'vip', 'updatedByUid', 'createdAtMs', 'updatedAtMs', 'serverCreatedAt', 'serverUpdatedAt']) &&
+        data.keys().hasOnly(['id', 'name', 'phone', 'notes', 'vip', 'updatedByUid', 'createdAtMs', 'updatedAtMs', 'serverCreatedAt', 'serverUpdatedAt']) &&
+        isValidId(data.id) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+        (!('phone' in data) || (data.phone is string && data.phone.size() <= 40)) &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 300)) &&
+        data.vip is bool &&
+        data.updatedByUid is string && data.updatedByUid.size() >= 1 && data.updatedByUid.size() <= 128 &&
+        isValidNum(data.createdAtMs) && data.createdAtMs > 0 &&
+        isValidNum(data.updatedAtMs) && data.updatedAtMs > 0 &&
+        data.serverCreatedAt is timestamp &&
+        data.serverUpdatedAt is timestamp;
+    }
+
+    match /customers/{customerId} {
+      allow get: if isValidId(customerId) && isActiveStaff();
+      allow list: if isActiveStaff();
+      allow create: if isValidId(customerId) &&
+        (isAdmin() || isCashier()) &&
+        isValidCustomerProfile(incoming()) &&
+        incoming().id == customerId &&
+        incoming().updatedByUid == request.auth.uid &&
+        incoming().serverCreatedAt == request.time &&
+        incoming().serverUpdatedAt == request.time;
+      allow update: if isValidId(customerId) &&
+        (isAdmin() || isCashier()) &&
+        isValidCustomerProfile(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdAtMs == existing().createdAtMs &&
+        incoming().updatedByUid == request.auth.uid &&
+        incoming().serverCreatedAt == existing().serverCreatedAt &&
+        incoming().serverUpdatedAt == request.time;
+      allow delete: if isValidId(customerId) && isAdmin();
     }
   }
 }

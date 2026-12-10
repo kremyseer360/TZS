@@ -102,6 +102,9 @@ export function createSeedState(): StoreState {
         createdAt: now - 86400000,
       },
     ],
+    suppliers: [],
+    purchases: [],
+    customers: [],
   };
 }
 
@@ -132,6 +135,9 @@ export function loadStoreState(): StoreState {
         invoices: Array.isArray(parsed.invoices) ? parsed.invoices : seed.invoices,
         expenses: Array.isArray(parsed.expenses) ? parsed.expenses : seed.expenses,
         debts: Array.isArray(parsed.debts) ? parsed.debts : seed.debts,
+        suppliers: Array.isArray(parsed.suppliers) ? parsed.suppliers : [],
+        purchases: Array.isArray(parsed.purchases) ? parsed.purchases : [],
+        customers: Array.isArray(parsed.customers) ? parsed.customers : [],
       };
     }
   } catch {

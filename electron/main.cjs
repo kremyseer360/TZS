@@ -650,6 +650,49 @@ ipcMain.handle('tzs:print-escpos-html', async (_event, params) => {
   return printEscPosHtmlWindow(params);
 });
 
+ipcMain.handle('tzs:save-auto-backup', async (_event, params) => {
+  try {
+    const dir = path.join(app.getPath('userData'), 'backups');
+    fs.mkdirSync(dir, { recursive: true });
+    const rawName = String(params?.filename || `TZS_AutoBackup_${Date.now()}.json`);
+    const safeName = path.basename(rawName).replace(/[^a-zA-Z0-9._-]/g, '_');
+    const finalName = safeName.endsWith('.json') ? safeName : `${safeName}.json`;
+    const fullPath = path.join(dir, finalName);
+    fs.writeFileSync(fullPath, String(params?.jsonContent || '{}'), 'utf8');
+
+    const files = fs
+      .readdirSync(dir)
+      .filter((f) => f.endsWith('.json'))
+      .map((f) => {
+        const p = path.join(dir, f);
+        return { p, mtime: fs.statSync(p).mtimeMs };
+      })
+      .sort((a, b) => b.mtime - a.mtime);
+
+    for (const extra of files.slice(20)) {
+      try {
+        fs.unlinkSync(extra.p);
+      } catch {
+        // ignore prune error
+      }
+    }
+    return { ok: true, path: fullPath };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Backup write error' };
+  }
+});
+
+ipcMain.handle('tzs:open-backups-folder', async () => {
+  try {
+    const dir = path.join(app.getPath('userData'), 'backups');
+    fs.mkdirSync(dir, { recursive: true });
+    await shell.openPath(dir);
+    return { ok: true, path: dir };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Open folder error' };
+  }
+});
+
 app.whenReady().then(() => {
   void createMainWindow();
   app.on('activate', () => {

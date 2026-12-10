@@ -111,6 +111,7 @@
         "imei": { "type": "string", "maxLength": 64 },
         "issue": { "type": "string", "minLength": 1, "maxLength": 400 },
         "price": { "type": "number" },
+        "priceDisplayMode": { "type": "string", "enum": ["both", "syp", "usd", "none"] },
         "depositUsd": { "type": "number" },
         "accessories": { "type": "string", "maxLength": 200 },
         "conditionNote": { "type": "string", "maxLength": 240 },
@@ -237,6 +238,68 @@
         "serverCreatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "actorUid", "actorName", "actorRole", "action", "summary", "createdAtMs", "serverCreatedAt"]
+    },
+    "Supplier": {
+      "title": "Supplier",
+      "description": "Wholesale vendor or spare parts supplier profile.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "company": { "type": "string", "maxLength": 120 },
+        "address": { "type": "string", "maxLength": 180 },
+        "notes": { "type": "string", "maxLength": 240 },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAtMs": { "type": "number" },
+        "serverCreatedAt": { "type": "string", "format": "date-time" },
+        "serverUpdatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "createdByUid", "createdAtMs", "serverCreatedAt", "serverUpdatedAt"]
+    },
+    "PurchaseOrder": {
+      "title": "PurchaseOrder",
+      "description": "Supplier purchase invoice tracking stocked items, cost updates, payments, and supplier payables.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "supplierId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "supplierName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "supplierPhone": { "type": "string", "maxLength": 40 },
+        "invoiceNumber": { "type": "string", "maxLength": 64 },
+        "items": { "type": "array" },
+        "totalUsd": { "type": "number" },
+        "paidUsd": { "type": "number" },
+        "paymentMethod": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "payments": { "type": "array" },
+        "deductFromDrawer": { "type": "boolean" },
+        "notes": { "type": "string", "maxLength": 240 },
+        "status": { "type": "string", "enum": ["active", "cancelled"] },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdByName": { "type": "string", "maxLength": 80 },
+        "createdAtMs": { "type": "number" },
+        "serverCreatedAt": { "type": "string", "format": "date-time" },
+        "serverUpdatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "supplierId", "supplierName", "items", "totalUsd", "paidUsd", "paymentMethod", "payments", "status", "createdByUid", "createdAtMs", "serverCreatedAt", "serverUpdatedAt"]
+    },
+    "CustomerProfile": {
+      "title": "CustomerProfile",
+      "description": "Unified CRM customer record storing contact info, VIP flag, and service notes.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "notes": { "type": "string", "maxLength": 300 },
+        "vip": { "type": "boolean" },
+        "updatedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAtMs": { "type": "number" },
+        "updatedAtMs": { "type": "number" },
+        "serverCreatedAt": { "type": "string", "format": "date-time" },
+        "serverUpdatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "vip", "updatedByUid", "createdAtMs", "updatedAtMs", "serverCreatedAt", "serverUpdatedAt"]
     }
   },
   "firestore": {
@@ -283,6 +346,18 @@
     "/auditLogs/{logId}": {
       "schema": { "$ref": "#/entities/AuditLog" },
       "description": "Append-only employee action audit log."
+    },
+    "/suppliers/{supplierId}": {
+      "schema": { "$ref": "#/entities/Supplier" },
+      "description": "Wholesale suppliers and parts vendors."
+    },
+    "/purchases/{purchaseId}": {
+      "schema": { "$ref": "#/entities/PurchaseOrder" },
+      "description": "Purchase invoices from suppliers and supplier debt payments."
+    },
+    "/customers/{customerId}": {
+      "schema": { "$ref": "#/entities/CustomerProfile" },
+      "description": "Customer CRM profiles with notes and VIP tags."
     }
   }
 }

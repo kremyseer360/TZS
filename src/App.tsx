@@ -11,16 +11,21 @@ import { CustomItemModal } from './components/modals/CustomItemModal';
 import { DebtPaymentModal } from './components/modals/DebtPaymentModal';
 import { InvoiceModal } from './components/modals/InvoiceModal';
 import { ProductModal } from './components/modals/ProductModal';
+import { PurchaseModal } from './components/modals/PurchaseModal';
 import { QuickStockAuditModal } from './components/modals/QuickStockAuditModal';
 import { RepairBillingModal } from './components/modals/RepairBillingModal';
 import { RepairModal } from './components/modals/RepairModal';
 import { ReturnInvoiceModal } from './components/modals/ReturnInvoiceModal';
 import { ShiftModal } from './components/modals/ShiftModal';
+import { SupplierModal } from './components/modals/SupplierModal';
+import { SupplierPaymentModal } from './components/modals/SupplierPaymentModal';
+import { CustomersView } from './components/views/CustomersView';
 import { DashboardView } from './components/views/DashboardView';
 import { FinanceView } from './components/views/FinanceView';
 import { InventoryView } from './components/views/InventoryView';
 import { InvoicesView } from './components/views/InvoicesView';
 import { PosView } from './components/views/PosView';
+import { PurchasesView } from './components/views/PurchasesView';
 import { RepairsView } from './components/views/RepairsView';
 import { SettingsView } from './components/views/SettingsView';
 import { TeamAuditView } from './components/views/TeamAuditView';
@@ -29,11 +34,14 @@ import type {
   AuditLogEntry,
   CartItem,
   CurrencyCode,
+  CustomerProfile,
   Debt,
   Expense,
   Invoice,
   InvoiceCurrencyMode,
   Product,
+  PurchaseItem,
+  PurchaseOrder,
   ReceiptConfig,
   RepairOrder,
   RepairStatus,
@@ -42,23 +50,29 @@ import type {
   StaffUser,
   StickerPriceMode,
   StoreState,
+  Supplier,
   TabId,
   TeamInvite,
 } from './types';
+import { triggerAutoBackupIfDue } from './utils/autoBackup';
 import {
   addExpenseCloud,
   batchAdjustStockCloud,
   billRepairCloud,
+  cancelPurchaseCloud,
   checkAdminBootstrapOpen,
   checkoutSaleCloud,
   clearStoreCloud,
   closeShiftCloud,
+  createPurchaseCloud,
   createRepairCloud,
   createStaffUserWithPasswordCloud,
+  deleteCustomerCloud,
   deleteDebtCloud,
   deleteExpenseCloud,
   deleteProductCloud,
   deleteRepairCloud,
+  deleteSupplierCloud,
   deleteTeamInviteCloud,
   ensureStaffProfile,
   fetchAdminTeamAndAuditCloud,
@@ -66,6 +80,7 @@ import {
   migrateLocalStoreToFirestore,
   openShiftCloud,
   recordDebtPaymentCloud,
+  recordPurchasePaymentCloud,
   registerInitialAdminCloud,
   restoreBackupCloud,
   returnInvoiceCloud,
@@ -74,7 +89,9 @@ import {
   updateRepairCloud,
   updateShopPreferencesCloud,
   updateStaffUserCloud,
+  upsertCustomerCloud,
   upsertProductCloud,
+  upsertSupplierCloud,
   verifyLiveCloudSync,
   type CloudSyncReport,
 } from './utils/cloudSync';
@@ -104,6 +121,8 @@ const TAB_ROLES: Record<TabId, StaffRole[]> = {
   repairs: ['admin', 'cashier', 'technician'],
   inventory: ['admin', 'cashier', 'technician'],
   invoices: ['admin', 'cashier'],
+  customers: ['admin', 'cashier'],
+  purchases: ['admin'],
   finance: ['admin', 'cashier'],
   team: ['admin'],
   settings: ['admin'],
@@ -180,6 +199,14 @@ export default function App() {
   const [deleteExpenseTarget, setDeleteExpenseTarget] = useState<Expense | null>(null);
   const [deleteDebtTarget, setDeleteDebtTarget] = useState<Debt | null>(null);
   const [deleteRepairTarget, setDeleteRepairTarget] = useState<RepairOrder | null>(null);
+  const [supplierModalState, setSupplierModalState] = useState<{
+    open: boolean;
+    editing: Supplier | null;
+  }>({ open: false, editing: null });
+  const [purchaseModalOpen, setPurchaseModalOpen] = useState(false);
+  const [purchasePaymentTarget, setPurchasePaymentTarget] = useState<PurchaseOrder | null>(null);
+  const [deleteSupplierTarget, setDeleteSupplierTarget] = useState<Supplier | null>(null);
+  const [cancelPurchaseTarget, setCancelPurchaseTarget] = useState<PurchaseOrder | null>(null);
   const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
 
   const barcodeInputRef = useRef<HTMLInputElement | null>(null);
@@ -395,6 +422,7 @@ export default function App() {
                 imei: x.imei || '',
                 issue: x.issue || '',
                 price: Number(x.price) || 0,
+                priceDisplayMode: (x.priceDisplayMode as StickerPriceMode) || 'both',
                 depositUsd: Number(x.depositUsd) || 0,
                 accessories: x.accessories || '',
                 conditionNote: x.conditionNote || '',
@@ -525,12 +553,97 @@ export default function App() {
       )
     );
 
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'customers'), limit(500)),
+        (snap) => {
+          const list: CustomerProfile[] = snap.docs
+            .map((d) => {
+              const x = d.data();
+              return {
+                id: x.id || d.id,
+                name: x.name || '',
+                phone: x.phone || '',
+                notes: x.notes || '',
+                vip: Boolean(x.vip),
+                updatedByUid: x.updatedByUid || '',
+                createdAt: Number(x.createdAtMs) || Date.now(),
+                updatedAt: Number(x.updatedAtMs) || Date.now(),
+              };
+            })
+            .sort((a, b) => b.updatedAt - a.updatedAt);
+          setState((prev) => ({ ...prev, customers: list }));
+        },
+        (err) => handleSnapError(err, 'customers')
+      )
+    );
+
+    if (staff.role === 'admin') {
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'suppliers'), limit(300)),
+          (snap) => {
+            const list: Supplier[] = snap.docs
+              .map((d) => {
+                const x = d.data();
+                return {
+                  id: x.id || d.id,
+                  name: x.name || '',
+                  phone: x.phone || '',
+                  company: x.company || '',
+                  address: x.address || '',
+                  notes: x.notes || '',
+                  createdByUid: x.createdByUid || '',
+                  createdAt: Number(x.createdAtMs) || Date.now(),
+                };
+              })
+              .sort((a, b) => a.name.localeCompare(b.name, 'ar'));
+            setState((prev) => ({ ...prev, suppliers: list }));
+          },
+          (err) => handleSnapError(err, 'suppliers')
+        )
+      );
+
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'purchases'), orderBy('createdAtMs', 'desc'), limit(200)),
+          (snap) => {
+            const list: PurchaseOrder[] = snap.docs
+              .map((d) => {
+                const x = d.data();
+                return {
+                  id: x.id || d.id,
+                  supplierId: x.supplierId || '',
+                  supplierName: x.supplierName || '',
+                  supplierPhone: x.supplierPhone || '',
+                  invoiceNumber: x.invoiceNumber || '',
+                  items: Array.isArray(x.items) ? x.items : [],
+                  totalUsd: Number(x.totalUsd) || 0,
+                  paidUsd: Number(x.paidUsd) || 0,
+                  paymentMethod: x.paymentMethod || 'كاش',
+                  payments: Array.isArray(x.payments) ? x.payments : [],
+                  deductFromDrawer: Boolean(x.deductFromDrawer),
+                  notes: x.notes || '',
+                  status: x.status === 'cancelled' ? ('cancelled' as const) : ('active' as const),
+                  createdByUid: x.createdByUid || '',
+                  createdByName: x.createdByName || '',
+                  createdAt: Number(x.createdAtMs) || Date.now(),
+                };
+              })
+              .sort((a, b) => b.createdAt - a.createdAt);
+            setState((prev) => ({ ...prev, purchases: list }));
+          },
+          (err) => handleSnapError(err, 'purchases')
+        )
+      );
+    }
+
     return () => {
       setShiftsLoaded(false);
       setLedgerLoaded({ invoices: false, expenses: false, debts: false, repairs: false });
       unsubs.forEach((u) => u());
     };
-  }, [staff?.uid, staff?.active]);
+  }, [staff?.uid, staff?.active, staff?.role]);
 
   const refreshTeamAndAudit = useCallback(async () => {
     if (!staff || !staff.active || staff.role !== 'admin') return;
@@ -611,6 +724,7 @@ export default function App() {
       try {
         await closeShiftCloud({ shift, closingCashUsd, expectedCashUsd, notes, staff });
         setShiftModalState({ open: false, mode: 'close' });
+        void triggerAutoBackupIfDue(state, true);
         if (printZReport) {
           const z = getDailyStats(state, toLocalDateStr(shift.openedAtMs || Date.now()));
           void smartPrintZReport(z, state).then(handlePrintFeedback);
@@ -683,6 +797,16 @@ export default function App() {
     }, 30000);
     return () => window.clearInterval(timer);
   }, [staff, allLedgerLoaded, activeShift, state, notify, reportError]);
+
+  // Scheduled auto-backup check (IndexedDB + Electron EXE disk backups folder)
+  useEffect(() => {
+    if (!staff || !staff.active || staff.role !== 'admin' || !allLedgerLoaded) return;
+    void triggerAutoBackupIfDue(state, false);
+    const timer = window.setInterval(() => {
+      void triggerAutoBackupIfDue(state, false);
+    }, 5 * 60 * 1000);
+    return () => window.clearInterval(timer);
+  }, [staff?.uid, staff?.active, staff?.role, allLedgerLoaded, state]);
 
   const isAdmin = staff?.role === 'admin';
   const canUndoCart = activeTab === 'pos' && cartHistory.length > 0;
@@ -1278,6 +1402,7 @@ export default function App() {
     passcode: string;
     pattern: string;
     checks: string[];
+    priceDisplayMode: StickerPriceMode;
     printSticker?: boolean;
   }) => {
     if (!staff) return;
@@ -1298,6 +1423,7 @@ export default function App() {
         imei: data.imei,
         issue: data.issue,
         price: data.price,
+        priceDisplayMode: data.priceDisplayMode,
         depositUsd: data.depositUsd,
         accessories: data.accessories,
         conditionNote: data.conditionNote,
@@ -1361,6 +1487,7 @@ export default function App() {
       imei: data.imei,
       issue: data.issue,
       price: data.price,
+      priceDisplayMode: data.priceDisplayMode,
       depositUsd: data.depositUsd,
       accessories: data.accessories,
       conditionNote: data.conditionNote,
@@ -1553,29 +1680,37 @@ export default function App() {
     URL.revokeObjectURL(a.href);
   };
 
-  const handleImportBackup = (file: File) => {
+  const handleRestoreBackupJson = async (jsonStr: string) => {
     if (!staff || staff.role !== 'admin') return;
-    const reader = new FileReader();
-    reader.onload = async (e) => {
-      try {
-        const data = JSON.parse(String(e.target?.result || '')) as Partial<StoreState>;
-        if (data && Array.isArray(data.products)) {
-          const restored: StoreState = {
-            ...state,
-            ...data,
-            receiptCfg: { ...defaultReceiptCfg(), ...(data.receiptCfg || {}) },
-          };
-          await restoreBackupCloud(restored, staff);
-          playAccountingSound('payment_ok');
-          notify('تم استعادة النسخة الاحتياطية ومزامنتها سحابياً');
-        } else {
-          notify('ملف النسخة الاحتياطية غير صالح.', 'warn');
-          playAccountingSound('scan_error');
-        }
-      } catch {
+    try {
+      const data = JSON.parse(jsonStr) as Partial<StoreState>;
+      if (data && Array.isArray(data.products)) {
+        const restored: StoreState = {
+          ...state,
+          ...data,
+          suppliers: Array.isArray(data.suppliers) ? data.suppliers : [],
+          purchases: Array.isArray(data.purchases) ? data.purchases : [],
+          customers: Array.isArray(data.customers) ? data.customers : [],
+          receiptCfg: { ...defaultReceiptCfg(), ...(data.receiptCfg || {}) },
+        };
+        await restoreBackupCloud(restored, staff);
+        playAccountingSound('payment_ok');
+        notify('تم استعادة النسخة الاحتياطية ومزامنتها سحابياً');
+      } else {
         notify('ملف النسخة الاحتياطية غير صالح.', 'warn');
         playAccountingSound('scan_error');
       }
+    } catch {
+      notify('ملف النسخة الاحتياطية غير صالح.', 'warn');
+      playAccountingSound('scan_error');
+    }
+  };
+
+  const handleImportBackup = (file: File) => {
+    if (!staff || staff.role !== 'admin') return;
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      void handleRestoreBackupJson(String(e.target?.result || ''));
     };
     reader.readAsText(file);
   };
@@ -1872,6 +2007,57 @@ export default function App() {
           />
         )}
 
+        {allowedTab === 'customers' && (staff.role === 'admin' || staff.role === 'cashier') && (
+          <CustomersView
+            state={state}
+            userRole={staff.role}
+            onUpsertCustomer={async (customer, isNew) => {
+              try {
+                await upsertCustomerCloud(customer, isNew, staff);
+                playAccountingSound('payment_ok');
+                notify('تم حفظ ملف الزبون سحابياً');
+              } catch (err) {
+                reportError(err, 'تعذر حفظ ملف الزبون.');
+              }
+            }}
+            onDeleteCustomer={async (customer) => {
+              if (staff.role !== 'admin') return;
+              try {
+                await deleteCustomerCloud(customer, staff);
+                playAccountingSound('return_void');
+                notify('تم حذف ملف الزبون');
+              } catch (err) {
+                reportError(err, 'تعذر حذف ملف الزبون.');
+              }
+            }}
+            onOpenInvoice={(inv) => setActiveInvoice(inv)}
+            onOpenDebtPayment={(debt) => {
+              if (!activeShift) {
+                setShiftModalState({ open: true, mode: 'open' });
+                notify('يرجى فتح وردية الصندوق أولاً قبل تحصيل أي دفعة.', 'warn');
+                playAccountingSound('scan_error');
+                return;
+              }
+              setDebtPaymentTarget(debt);
+            }}
+            onJumpToRepair={(repairId) => {
+              setRepairSearch(repairId);
+              setActiveTab('repairs');
+            }}
+          />
+        )}
+
+        {allowedTab === 'purchases' && staff.role === 'admin' && (
+          <PurchasesView
+            state={state}
+            onOpenNewPurchase={() => setPurchaseModalOpen(true)}
+            onOpenSupplierModal={(sup) => setSupplierModalState({ open: true, editing: sup })}
+            onOpenPaymentModal={(pur) => setPurchasePaymentTarget(pur)}
+            onCancelPurchase={(pur) => setCancelPurchaseTarget(pur)}
+            onDeleteSupplier={(sup) => setDeleteSupplierTarget(sup)}
+          />
+        )}
+
         {allowedTab === 'finance' && (
           <FinanceView
             state={state}
@@ -2033,7 +2219,9 @@ export default function App() {
             onPrintTestSticker={handlePrintTestSticker}
             onExportBackup={handleExportBackup}
             onImportBackup={handleImportBackup}
+            onRestoreBackupJson={handleRestoreBackupJson}
             onRequestResetDemo={() => setResetConfirmOpen(true)}
+            onNotify={notify}
           />
         )}
       </main>
@@ -2351,6 +2539,207 @@ export default function App() {
             }
           }
           setDeleteRepairTarget(null);
+        }}
+      />
+
+      <SupplierModal
+        open={supplierModalState.open}
+        editingSupplier={supplierModalState.editing}
+        onClose={() => setSupplierModalState({ open: false, editing: null })}
+        onSave={async (data) => {
+          if (staff.role !== 'admin') return;
+          const isNew = !data.id;
+          const sup: Supplier = {
+            id: data.id || `SUP-${Date.now()}`,
+            name: data.name,
+            phone: data.phone,
+            company: data.company,
+            address: data.address,
+            notes: data.notes,
+            createdByUid: staff.uid,
+            createdAt:
+              (data.id && state.suppliers.find((s) => s.id === data.id)?.createdAt) || Date.now(),
+          };
+          try {
+            await upsertSupplierCloud(sup, isNew, staff);
+            playAccountingSound('payment_ok');
+            notify(isNew ? `تم إضافة المورد ${sup.name}` : `تم تحديث بيانات المورد ${sup.name}`);
+          } catch (err) {
+            reportError(err, 'تعذر حفظ بيانات المورد.');
+          }
+        }}
+      />
+
+      <PurchaseModal
+        open={purchaseModalOpen}
+        suppliers={state.suppliers}
+        products={state.products}
+        primaryCurrency={state.settings.primaryCurrency}
+        exchangeRate={state.settings.exchangeRate}
+        onClose={() => setPurchaseModalOpen(false)}
+        onQuickAddSupplier={() => setSupplierModalState({ open: true, editing: null })}
+        onSavePurchase={async ({
+          supplier,
+          invoiceNumber,
+          items,
+          newProductsToCreate,
+          updateProductCost,
+          totalUsd,
+          paidUsd,
+          paymentMethod,
+          deductFromDrawer,
+          notes,
+        }: {
+          supplier: Supplier;
+          invoiceNumber: string;
+          items: PurchaseItem[];
+          newProductsToCreate: Product[];
+          updateProductCost: boolean;
+          totalUsd: number;
+          paidUsd: number;
+          paymentMethod: string;
+          deductFromDrawer: boolean;
+          notes: string;
+        }) => {
+          if (staff.role !== 'admin') return;
+          const purId = nextSequentialId(state.purchases, 'PUR-', 1001);
+          const now = Date.now();
+          const initialPayments =
+            paidUsd > 0
+              ? [
+                  {
+                    id: `PP-${now}`,
+                    amountUsd: paidUsd,
+                    method: paymentMethod,
+                    note: 'دفعة أولية مع الفاتورة',
+                    actorName: staff.displayName,
+                    createdAt: now,
+                  },
+                ]
+              : [];
+          const purchase: PurchaseOrder = {
+            id: purId,
+            supplierId: supplier.id,
+            supplierName: supplier.name,
+            supplierPhone: supplier.phone || '',
+            invoiceNumber,
+            items,
+            totalUsd,
+            paidUsd,
+            paymentMethod,
+            payments: initialPayments,
+            deductFromDrawer,
+            notes,
+            status: 'active',
+            createdByUid: staff.uid,
+            createdByName: staff.displayName,
+            createdAt: now,
+          };
+          const expenseRecord: Expense | null =
+            deductFromDrawer && paidUsd > 0
+              ? {
+                  id: `E${now}`,
+                  title: `مشتريات بضاعة من ${supplier.name} (${purId})`,
+                  amount: paidUsd,
+                  createdByUid: staff.uid,
+                  createdByName: staff.displayName,
+                  createdAt: now,
+                }
+              : null;
+          try {
+            await createPurchaseCloud({
+              purchase,
+              existingProducts: state.products,
+              newProductsToCreate,
+              updateProductCost,
+              expenseRecord,
+              admin: staff,
+            });
+            playAccountingSound('payment_ok');
+            notify(`تم اعتماد فاتورة المشتريات ${purId} وتوريد البضاعة للمستودع`);
+          } catch (err) {
+            reportError(err, 'تعذر حفظ فاتورة المشتريات.');
+          }
+        }}
+      />
+
+      <SupplierPaymentModal
+        purchase={purchasePaymentTarget}
+        primaryCurrency={state.settings.primaryCurrency}
+        exchangeRate={state.settings.exchangeRate}
+        onClose={() => setPurchasePaymentTarget(null)}
+        onConfirmPayment={async ({ purchase, paymentUsd, method, note, deductFromDrawer }) => {
+          if (staff.role !== 'admin') return;
+          const now = Date.now();
+          const expenseRecord: Expense | null =
+            deductFromDrawer && paymentUsd > 0
+              ? {
+                  id: `E${now}`,
+                  title: `دفعة مورد: ${purchase.supplierName} (${purchase.id})`,
+                  amount: paymentUsd,
+                  createdByUid: staff.uid,
+                  createdByName: staff.displayName,
+                  createdAt: now,
+                }
+              : null;
+          try {
+            await recordPurchasePaymentCloud({
+              purchase,
+              paymentUsd,
+              method,
+              note,
+              expenseRecord,
+              admin: staff,
+            });
+            playAccountingSound('payment_ok');
+            notify(`تم تسجيل دفعة للمورد ${purchase.supplierName}`);
+          } catch (err) {
+            reportError(err, 'تعذر تسجيل دفعة المورد.');
+          }
+        }}
+      />
+
+      <ConfirmModal
+        open={!!deleteSupplierTarget}
+        title="حذف مورد"
+        message={`هل تريد حذف المورد "${deleteSupplierTarget?.name || ''}" من الدليل؟`}
+        confirmLabel="نعم، حذف"
+        onCancel={() => setDeleteSupplierTarget(null)}
+        onConfirm={async () => {
+          if (deleteSupplierTarget) {
+            try {
+              await deleteSupplierCloud(deleteSupplierTarget, staff);
+              playAccountingSound('return_void');
+              notify('تم حذف المورد بنجاح');
+            } catch (err) {
+              reportError(err, 'تعذر حذف المورد.');
+            }
+          }
+          setDeleteSupplierTarget(null);
+        }}
+      />
+
+      <ConfirmModal
+        open={!!cancelPurchaseTarget}
+        title="إلغاء فاتورة مشتريات"
+        message={`هل تريد إلغاء فاتورة الشراء ${cancelPurchaseTarget?.id || ''} وعكس كمياتها من المستودع؟`}
+        confirmLabel="نعم، إلغاء الفاتورة"
+        onCancel={() => setCancelPurchaseTarget(null)}
+        onConfirm={async () => {
+          if (cancelPurchaseTarget) {
+            try {
+              await cancelPurchaseCloud({
+                purchase: cancelPurchaseTarget,
+                products: state.products,
+                admin: staff,
+              });
+              playAccountingSound('return_void');
+              notify(`تم إلغاء فاتورة المشتريات ${cancelPurchaseTarget.id}`);
+            } catch (err) {
+              reportError(err, 'تعذر إلغاء فاتورة المشتريات.');
+            }
+          }
+          setCancelPurchaseTarget(null);
         }}
       />
 

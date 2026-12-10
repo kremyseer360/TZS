@@ -166,10 +166,20 @@ export function buildRepairTicketHtml(rep: RepairOrder, state: StoreState): stri
   const cfg = state.receiptCfg;
   const barcodeUrl = generateThermalBarcodeDataUrl(rep.id, { width: 2, height: 50, fontSize: 12, margin: 16 });
   const rate = state.settings.exchangeRate || 14500;
-  const fmtMoney = (usd: number) =>
-    state.settings.primaryCurrency === 'SYP'
-      ? `${formatSyp(usd, rate)} ($${usd.toFixed(2)})`
-      : `$${usd.toFixed(2)} (${formatSyp(usd, rate)})`;
+  const priceMode: StickerPriceMode = rep.priceDisplayMode || 'both';
+  const fmtMoney = (usd: number) => {
+    if (priceMode === 'syp') return formatSyp(usd, rate);
+    if (priceMode === 'usd') return formatUsd(usd);
+    return state.settings.primaryCurrency === 'SYP'
+      ? `${formatSyp(usd, rate)} (${formatUsd(usd)})`
+      : `${formatUsd(usd)} (${formatSyp(usd, rate)})`;
+  };
+  const fmtDeposit = (usd: number) =>
+    priceMode === 'none'
+      ? state.settings.primaryCurrency === 'SYP'
+        ? formatSyp(usd, rate)
+        : formatUsd(usd)
+      : fmtMoney(usd);
 
   const deposit = rep.depositUsd || 0;
   const remaining = Math.max(0, rep.price - deposit);
@@ -194,9 +204,15 @@ export function buildRepairTicketHtml(rep: RepairOrder, state: StoreState): stri
         <div style="border-top:1px dashed #000; border-bottom:1px dashed #000; padding:3px 0; margin:3px 0;">
           <strong>فحص الاستلام:</strong> ${escHtml(checksList)}
         </div>
-        <div><strong>التكلفة المتوقعة:</strong> ${escHtml(fmtMoney(rep.price))}</div>
-        ${deposit > 0 ? `<div><strong>العربون المدفوع:</strong> ${escHtml(fmtMoney(deposit))}</div>` : ''}
-        ${deposit > 0 ? `<div><strong>المتبقي عند التسليم:</strong> ${escHtml(fmtMoney(remaining))}</div>` : ''}
+        <div><strong>التكلفة المتوقعة:</strong> ${
+          priceMode === 'none'
+            ? 'تُحدد بعد الفحص'
+            : rep.price <= 0
+            ? 'تُحدد بعد الفحص'
+            : escHtml(fmtMoney(rep.price))
+        }</div>
+        ${deposit > 0 ? `<div><strong>العربون المدفوع:</strong> ${escHtml(fmtDeposit(deposit))}</div>` : ''}
+        ${deposit > 0 && priceMode !== 'none' && rep.price > 0 ? `<div><strong>المتبقي عند التسليم:</strong> ${escHtml(fmtMoney(remaining))}</div>` : ''}
         ${rep.estimatedDelivery ? `<div><strong>موعد التسليم المتوقع:</strong> ${escHtml(rep.estimatedDelivery)}</div>` : ''}
       </div>
       <div style="text-align:center; margin-top:6px; background:#fff;">

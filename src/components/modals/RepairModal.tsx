@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Gamepad2, Laptop, Smartphone, Undo2, Wrench, X } from 'lucide-react';
-import type { CurrencyCode, Product, RepairOrder, StaffRole } from '../../types';
+import type { CurrencyCode, Product, RepairOrder, StaffRole, StickerPriceMode } from '../../types';
 import { formatPrimaryMoney } from '../../utils/helpers';
 import { getPatternGridCoords } from '../../utils/patternLock';
 
@@ -112,9 +112,17 @@ interface RepairModalProps {
     passcode: string;
     pattern: string;
     checks: string[];
+    priceDisplayMode: StickerPriceMode;
     printSticker?: boolean;
   }) => void;
 }
+
+const REPAIR_PRICE_MODES: { id: StickerPriceMode; label: string }[] = [
+  { id: 'both', label: 'دولار + سوري' },
+  { id: 'syp', label: 'سوري فقط' },
+  { id: 'usd', label: 'دولار فقط' },
+  { id: 'none', label: 'اختياري / بدون سعر' },
+];
 
 const AUTO_STICKER_KEY = 'tzs_repair_auto_sticker_v1';
 
@@ -135,8 +143,10 @@ export const RepairModal: React.FC<RepairModalProps> = ({
   const [device, setDevice] = useState('');
   const [imei, setImei] = useState('');
   const [issue, setIssue] = useState('');
+  const [inputCurrency, setInputCurrency] = useState<CurrencyCode>(primaryCurrency);
   const [price, setPrice] = useState('');
   const [deposit, setDeposit] = useState('');
+  const [priceDisplayMode, setPriceDisplayMode] = useState<StickerPriceMode>('both');
   const [accessories, setAccessories] = useState('');
   const [conditionNote, setConditionNote] = useState('');
   const [estimatedDelivery, setEstimatedDelivery] = useState('');
@@ -164,6 +174,7 @@ export const RepairModal: React.FC<RepairModalProps> = ({
 
   useEffect(() => {
     if (!open) return;
+    setInputCurrency(primaryCurrency);
     if (editingRepair) {
       const cat = inferCategoryFromRepair(editingRepair);
       setDeviceCategory(cat);
@@ -187,6 +198,7 @@ export const RepairModal: React.FC<RepairModalProps> = ({
             : String(editingRepair.depositUsd)
           : ''
       );
+      setPriceDisplayMode(editingRepair.priceDisplayMode || 'both');
       setAccessories(editingRepair.accessories || '');
       setConditionNote(editingRepair.conditionNote || '');
       setEstimatedDelivery(editingRepair.estimatedDelivery || '');
@@ -216,6 +228,7 @@ export const RepairModal: React.FC<RepairModalProps> = ({
       setIssue('');
       setPrice('');
       setDeposit('');
+      setPriceDisplayMode('both');
       setAccessories('');
       setConditionNote('');
       setEstimatedDelivery('');
@@ -227,7 +240,7 @@ export const RepairModal: React.FC<RepairModalProps> = ({
       setIsDrawingPattern(false);
       setError('');
     }
-  }, [open, editingRepair, isSyp, rate]);
+  }, [open, editingRepair, primaryCurrency, isSyp, rate]);
 
   if (!open) return null;
 
@@ -268,6 +281,23 @@ export const RepairModal: React.FC<RepairModalProps> = ({
     }
   };
 
+  const switchCurrency = (next: CurrencyCode) => {
+    if (next === inputCurrency) return;
+    const pVal = parseFloat(price);
+    const dVal = parseFloat(deposit);
+    if (!Number.isNaN(pVal) && pVal > 0) {
+      setPrice(
+        next === 'SYP' ? String(Math.round(pVal * rate)) : String(Number((pVal / rate).toFixed(2)))
+      );
+    }
+    if (!Number.isNaN(dVal) && dVal > 0) {
+      setDeposit(
+        next === 'SYP' ? String(Math.round(dVal * rate)) : String(Number((dVal / rate).toFixed(2)))
+      );
+    }
+    setInputCurrency(next);
+  };
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!custName.trim() || !device.trim() || !issue.trim()) {
@@ -275,9 +305,11 @@ export const RepairModal: React.FC<RepairModalProps> = ({
       return;
     }
     const rawPrice = parseFloat(price) || 0;
-    const priceUsd = isSyp ? rawPrice / rate : rawPrice;
+    const priceUsd =
+      inputCurrency === 'SYP' ? Number((rawPrice / rate).toFixed(6)) : rawPrice;
     const rawDeposit = parseFloat(deposit) || 0;
-    const depositUsd = isSyp ? rawDeposit / rate : rawDeposit;
+    const depositUsd =
+      inputCurrency === 'SYP' ? Number((rawDeposit / rate).toFixed(6)) : rawDeposit;
 
     onSave({
       id: editingRepair?.id,
@@ -296,6 +328,7 @@ export const RepairModal: React.FC<RepairModalProps> = ({
       passcode: passcode.trim(),
       pattern: showPatternPad || pattern.length > 0 ? pattern.join('→') : '',
       checks,
+      priceDisplayMode,
       printSticker: !editingRepair && printSticker,
     });
     onClose();
@@ -323,13 +356,35 @@ export const RepairModal: React.FC<RepairModalProps> = ({
               ? `تعديل بطاقة الصيانة (${editingRepair.id})`
               : 'بطاقة استلام جهاز صيانة جديد'}
           </h3>
-          <button
-            type="button"
-            onClick={onClose}
-            className="text-slate-400 hover:text-slate-700 p-1 cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-2">
+            <div className="flex items-center bg-slate-100 p-0.5 rounded-lg border border-slate-200 text-[10px]">
+              <button
+                type="button"
+                onClick={() => switchCurrency('SYP')}
+                className={`px-2 py-0.5 rounded font-bold cursor-pointer ${
+                  inputCurrency === 'SYP' ? 'bg-[#151942] text-white' : 'text-slate-600'
+                }`}
+              >
+                ل.س
+              </button>
+              <button
+                type="button"
+                onClick={() => switchCurrency('USD')}
+                className={`px-2 py-0.5 rounded font-bold cursor-pointer ${
+                  inputCurrency === 'USD' ? 'bg-[#151942] text-white' : 'text-slate-600'
+                }`}
+              >
+                $
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              className="text-slate-400 hover:text-slate-700 p-1 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
         {/* Device Category Tabs */}
@@ -433,7 +488,11 @@ export const RepairModal: React.FC<RepairModalProps> = ({
             min={0}
             value={price}
             onChange={(e) => setPrice(e.target.value)}
-            placeholder={isSyp ? 'التكلفة المتوقعة (ل.س - اختياري)' : 'التكلفة المتوقعة ($ - اختياري)'}
+            placeholder={
+              inputCurrency === 'SYP'
+                ? 'التكلفة المتوقعة (ل.س - اختياري)'
+                : 'التكلفة المتوقعة ($ - اختياري)'
+            }
             className="p-2 border border-slate-200 rounded-lg tabular-nums outline-none focus:border-cyan-500"
           />
           <input
@@ -443,7 +502,9 @@ export const RepairModal: React.FC<RepairModalProps> = ({
             disabled={Boolean(editingRepair && !isAdmin)}
             value={deposit}
             onChange={(e) => setDeposit(e.target.value)}
-            placeholder={isSyp ? 'عربون مدفوع مسبقاً (ل.س)' : 'عربون مدفوع مسبقاً ($)'}
+            placeholder={
+              inputCurrency === 'SYP' ? 'عربون مدفوع مسبقاً (ل.س)' : 'عربون مدفوع مسبقاً ($)'
+            }
             className="p-2 border border-slate-200 rounded-lg tabular-nums outline-none focus:border-cyan-500 disabled:bg-slate-100"
           />
           <input
@@ -500,6 +561,31 @@ export const RepairModal: React.FC<RepairModalProps> = ({
                   </option>
                 ))}
             </select>
+          </div>
+        </div>
+
+        <div className="bg-slate-50 border border-slate-200 rounded-xl p-2 space-y-1.5 text-xs">
+          <div className="flex items-center justify-between text-[11px] font-bold text-slate-600">
+            <span>طريقة عرض التكلفة في الوصل والبطاقة والواتساب:</span>
+            <span className="text-purple-700 font-extrabold">
+              إدخال الأرقام الآن: {inputCurrency === 'SYP' ? 'ل.س' : '$ دولار'}
+            </span>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-1 bg-slate-100 p-1 rounded-xl">
+            {REPAIR_PRICE_MODES.map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                onClick={() => setPriceDisplayMode(m.id)}
+                className={`py-1.5 px-1 rounded-lg font-bold text-[11px] transition cursor-pointer ${
+                  priceDisplayMode === m.id
+                    ? 'bg-[#151942] text-white shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {m.label}
+              </button>
+            ))}
           </div>
         </div>
 

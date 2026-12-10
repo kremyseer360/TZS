@@ -29,6 +29,11 @@ export interface TzsDesktopApi {
     paperWidthPx?: 576 | 512;
     jobName?: string;
   }) => Promise<{ ok: boolean; error?: string }>;
+  saveAutoBackup?: (params: {
+    filename: string;
+    jsonContent: string;
+  }) => Promise<{ ok: boolean; path?: string; error?: string }>;
+  openBackupsFolder?: () => Promise<{ ok: boolean; path?: string; error?: string }>;
 }
 
 declare global {

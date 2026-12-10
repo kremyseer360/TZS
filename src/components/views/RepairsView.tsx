@@ -1,9 +1,12 @@
 import React, { useMemo, useState } from 'react';
-import { Edit3, FileCheck, MessageCircle, Plus, Printer, Tag, Trash2, XCircle } from 'lucide-react';
+import { Download, Edit3, FileCheck, MessageCircle, Plus, Printer, Tag, Trash2, XCircle } from 'lucide-react';
 import type { RepairOrder, RepairStatus, StaffRole, StoreState } from '../../types';
+import { exportRepairsCsv } from '../../utils/autoBackup';
 import {
   formatPrimaryMoney,
   formatSecondaryMoney,
+  formatSyp,
+  formatUsd,
   isRepairAlreadyBilled,
   normalizePhoneForWhatsApp,
 } from '../../utils/helpers';
@@ -78,6 +81,13 @@ export const RepairsView: React.FC<RepairsViewProps> = ({
     });
   }, [state.repairs, activeStatus, searchQuery]);
 
+  const formatRepairPriceByMode = (r: RepairOrder, usd: number) => {
+    const mode = r.priceDisplayMode || 'both';
+    if (mode === 'syp') return formatSyp(usd, rate);
+    if (mode === 'usd') return formatUsd(usd);
+    return `${formatPrimaryMoney(usd, cur, rate)} (${formatSecondaryMoney(usd, cur, rate)})`;
+  };
+
   const sendWhatsApp = (r: RepairOrder) => {
     if (!r.custPhone) {
       onNotify('لا يوجد رقم هاتف مسجل لهذا الزبون.');
@@ -86,15 +96,24 @@ export const RepairsView: React.FC<RepairsViewProps> = ({
     const phone = normalizePhoneForWhatsApp(r.custPhone);
     const deposit = r.depositUsd || 0;
     const remaining = Math.max(0, r.price - deposit);
+    const mode = r.priceDisplayMode || 'both';
+    const costLine =
+      mode === 'none' || r.price <= 0
+        ? 'التكلفة: تُحدد بعد الفحص\n'
+        : `التكلفة: ${formatRepairPriceByMode(r, r.price)}\n`;
+    const depositLine =
+      deposit > 0
+        ? mode === 'none' || r.price <= 0
+          ? `العربون المدفوع: ${formatPrimaryMoney(deposit, cur, rate)}\n`
+          : `العربون المدفوع: ${formatRepairPriceByMode(r, deposit)} | المتبقي: ${formatRepairPriceByMode(r, remaining)}\n`
+        : '';
     const msg =
       `مرحباً ${r.custName}، معك مركز *${state.receiptCfg.shopName}*.\n` +
       `بخصوص جهازك: *${r.device}*\n` +
       `رقم الوصل: ${r.id}\n` +
       `الحالة الحالية: *${r.status}*\n` +
-      `التكلفة: ${formatPrimaryMoney(r.price, cur, rate)} (${formatSecondaryMoney(r.price, cur, rate)})\n` +
-      (deposit > 0
-        ? `العربون المدفوع: ${formatPrimaryMoney(deposit, cur, rate)} | المتبقي: ${formatPrimaryMoney(remaining, cur, rate)}\n`
-        : '') +
+      costLine +
+      depositLine +
       `أهلاً وسهلاً بك!`;
     window.open(
       `https://wa.me/${phone}?text=${encodeURIComponent(msg)}`,
@@ -137,6 +156,14 @@ export const RepairsView: React.FC<RepairsViewProps> = ({
             placeholder="بحث باسم الزبون، الجهاز، IMEI..."
             className="px-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg outline-none focus:border-cyan-500"
           />
+          <button
+            type="button"
+            onClick={() => exportRepairsCsv(filtered, rate)}
+            className="bg-slate-100 hover:bg-slate-200 text-slate-800 px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>تصدير Excel</span>
+          </button>
           <button
             type="button"
             onClick={onOpenNewRepair}
@@ -241,16 +268,50 @@ export const RepairsView: React.FC<RepairsViewProps> = ({
                 <div className="border-t border-slate-100 pt-2.5 space-y-2">
                   <div className="flex items-center justify-between text-xs gap-2">
                     <div>
-                      <div className="font-black text-[#151942] tabular-nums">
-                        {formatPrimaryMoney(r.price, cur, rate)}{' '}
-                        <span className="text-[10px] font-normal text-slate-500">
-                          ({formatSecondaryMoney(r.price, cur, rate)})
-                        </span>
-                      </div>
+                      {(() => {
+                        const mode = r.priceDisplayMode || 'both';
+                        if (mode === 'none') {
+                          return (
+                            <div className="font-black text-slate-600">
+                              {r.price > 0
+                                ? `حسب الفحص (داخلي: ${formatPrimaryMoney(r.price, cur, rate)})`
+                                : 'التكلفة: حسب الفحص'}
+                            </div>
+                          );
+                        }
+                        if (mode === 'syp') {
+                          return (
+                            <div className="font-black text-[#151942] tabular-nums">
+                              {r.price > 0 ? formatSyp(r.price, rate) : 'تُحدد بعد الفحص'}
+                            </div>
+                          );
+                        }
+                        if (mode === 'usd') {
+                          return (
+                            <div className="font-black text-[#151942] tabular-nums">
+                              {r.price > 0 ? formatUsd(r.price) : 'تُحدد بعد الفحص'}
+                            </div>
+                          );
+                        }
+                        return (
+                          <div className="font-black text-[#151942] tabular-nums">
+                            {r.price > 0 ? (
+                              <>
+                                {formatPrimaryMoney(r.price, cur, rate)}{' '}
+                                <span className="text-[10px] font-normal text-slate-500">
+                                  ({formatSecondaryMoney(r.price, cur, rate)})
+                                </span>
+                              </>
+                            ) : (
+                              'تُحدد بعد الفحص'
+                            )}
+                          </div>
+                        );
+                      })()}
                       {deposit > 0 && (
                         <div className="text-[10px] text-emerald-700 font-bold tabular-nums">
-                          عربون: {formatPrimaryMoney(deposit, cur, rate)} · متبقي:{' '}
-                          {formatPrimaryMoney(remaining, cur, rate)}
+                          عربون: {formatPrimaryMoney(deposit, cur, rate)}
+                          {r.price > 0 ? ` · متبقي: ${formatPrimaryMoney(remaining, cur, rate)}` : ''}
                         </div>
                       )}
                     </div>

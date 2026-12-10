@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
-import { RotateCcw, ShieldCheck } from 'lucide-react';
+import { Download, RotateCcw, ShieldCheck } from 'lucide-react';
 import type { Invoice, StaffRole, StoreState } from '../../types';
+import { exportInvoicesCsv } from '../../utils/autoBackup';
 import {
   formatPrimaryMoney,
   formatSecondaryMoney,
@@ -78,6 +79,14 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
             <option value="none">بدون ضمان</option>
             <option value="returned">فواتير مرتجعة</option>
           </select>
+          <button
+            type="button"
+            onClick={() => exportInvoicesCsv(filtered, fallbackRate)}
+            className="bg-slate-100 hover:bg-slate-200 text-slate-800 px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>تصدير Excel</span>
+          </button>
         </div>
       </div>
 
