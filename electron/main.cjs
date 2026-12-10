@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, screen, shell } = require('electron');
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -248,20 +248,18 @@ function printRawWindows({ printerName, base64Data, jobName }) {
   });
 }
 
-function buildPrintHtmlDoc({ html, mode, wMm = 40, hMm = 25, rasterWidthPx = 576 }) {
+function buildPrintHtmlDoc({ html, mode, wMm = 40, hMm = 25, rasterWidthPx = 512 }) {
   const isSticker = mode === 'sticker';
   const isRaster = mode === 'escpos-raster';
   const cssRasterWidthPx = Math.round(rasterWidthPx / 2);
   const pageSizeCss = isSticker ? `${wMm}mm ${hMm}mm` : '72mm 297mm';
   const pageRule = isSticker
     ? `@page { size: ${pageSizeCss}; margin: 0 !important; }`
-    : isRaster
-    ? `@page { margin: 0 !important; }`
     : `@page { margin: 0 !important; }`;
   const containerCss = isSticker
     ? `width: ${wMm}mm; margin: 0; padding: 0;`
     : isRaster
-    ? `width: ${cssRasterWidthPx}px; margin: 0; padding: 4px 6px 8px 6px;`
+    ? `width: ${cssRasterWidthPx}px; margin: 0; padding: 3px 5px 8px 5px;`
     : `width: 66mm; margin: 0 auto; padding: 0 3.5mm 3mm 1.5mm;`;
 
   return `<!DOCTYPE html>
@@ -277,10 +275,10 @@ function buildPrintHtmlDoc({ html, mode, wMm = 40, hMm = 25, rasterWidthPx = 576
     background: #ffffff !important;
     color: #000000 !important;
     font-family: 'Cairo', 'Segoe UI', Tahoma, Arial, sans-serif;
-    font-weight: 800;
+    font-weight: ${isRaster ? '600' : '700'};
     -webkit-print-color-adjust: exact;
     print-color-adjust: exact;
-    ${isRaster ? `width: ${cssRasterWidthPx}px; overflow-x: hidden; scrollbar-width: none;` : ''}
+    ${isRaster ? `width: ${cssRasterWidthPx}px; overflow-x: hidden; scrollbar-width: none; -webkit-font-smoothing: antialiased;` : ''}
   }
   ${isRaster ? 'html::-webkit-scrollbar, body::-webkit-scrollbar { display: none; width: 0; height: 0; }' : ''}
   .print-wrap { ${containerCss} box-sizing: border-box; direction: rtl; overflow-x: hidden; }
@@ -321,7 +319,7 @@ function bgraBitmapToEscPos(bitmapBuf, width, height) {
       const r = bitmapBuf[o + 2];
       const a = bitmapBuf[o + 3];
       const lum = 0.299 * r + 0.587 * g + 0.114 * b;
-      if (a > 80 && lum < 175) {
+      if (a > 80 && lum < 155) {
         hasBlack = true;
         break;
       }
@@ -357,7 +355,7 @@ function bgraBitmapToEscPos(bitmapBuf, width, height) {
             const r = bitmapBuf[o + 2];
             const a = bitmapBuf[o + 3];
             const lum = 0.299 * r + 0.587 * g + 0.114 * b;
-            if (a > 80 && lum < 172) {
+            if (a > 80 && lum < 138) {
               byteVal |= 1 << (7 - bit);
             }
           }
@@ -373,29 +371,44 @@ function bgraBitmapToEscPos(bitmapBuf, width, height) {
   return Buffer.from(chunks);
 }
 
-async function printEscPosHtmlWindow({ printerName, html, paperWidthPx = 576, jobName = 'TZS-Receipt' }) {
-  const safeW = paperWidthPx === 512 ? 512 : 576;
-  const bandDipH = 440;
-  const bandCssH = bandDipH / 2;
+async function printEscPosHtmlWindow({ printerName, html, paperWidthPx = 512, jobName = 'TZS-Receipt' }) {
+  const safeW = paperWidthPx === 576 ? 576 : 512;
+  const cssWidthPx = Math.round(safeW / 2);
+  const scaleFactor = Math.max(1, screen.getPrimaryDisplay()?.scaleFactor || 1);
+  const dipW = Math.max(200, Math.round(safeW / scaleFactor));
+  const targetZoom = dipW / cssWidthPx;
+  const bandCssH = 220;
+  const bandDipH = Math.max(220, Math.ceil(bandCssH * targetZoom));
   const fullDoc = buildPrintHtmlDoc({ html, mode: 'escpos-raster', rasterWidthPx: safeW });
 
   const capWin = new BrowserWindow({
     show: false,
+    frame: false,
+    resizable: false,
     useContentSize: true,
     enableLargerThanScreen: true,
-    width: safeW,
+    x: 0,
+    y: 0,
+    width: dipW,
     height: bandDipH,
     backgroundColor: '#ffffff',
     webPreferences: {
       sandbox: false,
       contextIsolation: true,
-      zoomFactor: 2.0,
+      zoomFactor: targetZoom,
     },
   });
 
   try {
     await capWin.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(fullDoc)}`);
-    capWin.webContents.setZoomFactor(2.0);
+    const winDisplay = screen.getDisplayMatching(capWin.getBounds());
+    const activeScale = Math.max(1, winDisplay?.scaleFactor || scaleFactor);
+    const exactDipW = Math.max(200, Math.round(safeW / activeScale));
+    const exactZoom = exactDipW / cssWidthPx;
+    if (exactDipW !== dipW) {
+      capWin.setContentSize(exactDipW, Math.max(220, Math.ceil(bandCssH * exactZoom)));
+    }
+    capWin.webContents.setZoomFactor(exactZoom);
     await new Promise((r) => setTimeout(r, 40));
 
     const totalCssH = await capWin.webContents.executeJavaScript(`
@@ -424,7 +437,8 @@ async function printEscPosHtmlWindow({ printerName, html, paperWidthPx = 576, jo
 
     for (let yCss = 0; yCss < totalCssH; yCss += bandCssH) {
       const sliceCss = Math.min(bandCssH, totalCssH - yCss);
-      const sliceDip = Math.max(1, Math.round(sliceCss * 2));
+      const sliceDip = Math.max(1, Math.round(sliceCss * exactZoom));
+      const slicePhys = Math.max(1, Math.round(sliceCss * 2));
 
       await capWin.webContents.executeJavaScript(`
         window.scrollTo(0, ${yCss});
@@ -435,21 +449,21 @@ async function printEscPosHtmlWindow({ printerName, html, paperWidthPx = 576, jo
       const rawImg = await capWin.webContents.capturePage({
         x: 0,
         y: 0,
-        width: safeW,
+        width: exactDipW,
         height: sliceDip,
       });
       const sz = rawImg.getSize();
       const normalized =
-        sz.width === safeW && sz.height === sliceDip
+        sz.width === safeW && sz.height === slicePhys
           ? rawImg
-          : rawImg.resize({ width: safeW, height: sliceDip, quality: 'best' });
+          : rawImg.resize({ width: safeW, height: slicePhys, quality: 'best' });
       const buf = normalized.toBitmap();
-      if (!buf || buf.length < safeW * sliceDip * 4) {
+      if (!buf || buf.length < safeW * slicePhys * 4) {
         if (!capWin.isDestroyed()) capWin.close();
         return { ok: false, error: 'تعذر تحويل الفاتورة لصورة حرارية ESC/POS.' };
       }
       stripBuffers.push(buf);
-      totalPhysH += sliceDip;
+      totalPhysH += slicePhys;
     }
 
     if (!capWin.isDestroyed()) capWin.close();
@@ -547,16 +561,20 @@ async function printSilentHtmlWindow({ printerName, html, mode, wMm = 40, hMm = 
       });
     }
 
-    if (!printWin.isDestroyed()) printWin.close();
+    if (!printWin.isDestroyed()) {
+      setTimeout(() => {
+        if (!printWin.isDestroyed()) printWin.close();
+      }, 900);
+    }
     if (res.ok) {
       return { ok: true };
     }
 
-    // Automatic resilient fallback inside Windows EXE: render 576px receipt to native ESC/POS bitmap -> RAW spooler
+    // Automatic resilient fallback inside Windows EXE: render 512px receipt to native ESC/POS bitmap -> RAW spooler
     const rawFallback = await printEscPosHtmlWindow({
       printerName,
       html,
-      paperWidthPx: 576,
+      paperWidthPx: 512,
       jobName: 'TZS-Receipt-Fallback',
     });
     if (rawFallback.ok) {

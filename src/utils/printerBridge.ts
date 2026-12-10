@@ -54,6 +54,7 @@ export interface LocalPrinterBridgeConfig {
   zebraOffsetYmm: number;
   zebraDarkness: number;
   receiptWidthPx: 576 | 512;
+  receiptWidthMigratedV2?: boolean;
 }
 
 export function defaultPrinterBridgeConfig(): LocalPrinterBridgeConfig {
@@ -69,7 +70,8 @@ export function defaultPrinterBridgeConfig(): LocalPrinterBridgeConfig {
     zebraOffsetXmm: 0,
     zebraOffsetYmm: 0,
     zebraDarkness: 20,
-    receiptWidthPx: 576,
+    receiptWidthPx: 512,
+    receiptWidthMigratedV2: true,
   };
 }
 
@@ -79,7 +81,8 @@ export function loadPrinterBridgeConfig(): LocalPrinterBridgeConfig {
     const raw = localStorage.getItem(PRINTER_BRIDGE_STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<LocalPrinterBridgeConfig>;
-      return {
+      const migrated = Boolean(parsed.receiptWidthMigratedV2);
+      const next: LocalPrinterBridgeConfig = {
         ...defaults,
         ...parsed,
         enabled: isDesktopExeApp() ? parsed.enabled ?? true : Boolean(parsed.enabled),
@@ -93,8 +96,17 @@ export function loadPrinterBridgeConfig(): LocalPrinterBridgeConfig {
         zebraOffsetXmm: Number(parsed.zebraOffsetXmm) || 0,
         zebraOffsetYmm: Number(parsed.zebraOffsetYmm) || 0,
         zebraDarkness: Math.min(30, Math.max(8, Number(parsed.zebraDarkness) || 20)),
-        receiptWidthPx: parsed.receiptWidthPx === 512 ? 512 : 576,
+        receiptWidthPx: migrated ? (parsed.receiptWidthPx === 576 ? 576 : 512) : 512,
+        receiptWidthMigratedV2: true,
       };
+      if (!migrated) {
+        try {
+          localStorage.setItem(PRINTER_BRIDGE_STORAGE_KEY, JSON.stringify(next));
+        } catch {
+          // ignore
+        }
+      }
+      return next;
     }
   } catch {
     // ignore corrupt localStorage
@@ -872,7 +884,7 @@ export async function htmlToEscPosBytes(
                 0.299 * imgData[offset] +
                 0.587 * imgData[offset + 1] +
                 0.114 * imgData[offset + 2];
-              if (a > 80 && lum < 165) {
+              if (a > 80 && lum < 138) {
                 byteVal |= 1 << (7 - bit);
               }
             }

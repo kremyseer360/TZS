@@ -784,18 +784,33 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   />
                 )}
                 {isDesktopExe && (
-                  <select
-                    value={bridgeCfg.receiptMode}
-                    onChange={(e) =>
-                      updateBridgeCfg({
-                        receiptMode: e.target.value as LocalPrinterBridgeConfig['receiptMode'],
-                      })
-                    }
-                    className="w-full p-1.5 border border-slate-200 rounded-lg bg-white font-bold text-[11px] text-slate-700"
-                  >
-                    <option value="escpos">إرسال ESC/POS خام مباشر (موصى به — مقاس 80mm دقيق + قص تلقائي)</option>
-                    <option value="driver">طباعة عبر تعريف ويندوز (للطابعات العادية / GDI)</option>
-                  </select>
+                  <div className="grid grid-cols-1 gap-1.5">
+                    <select
+                      value={bridgeCfg.receiptMode}
+                      onChange={(e) =>
+                        updateBridgeCfg({
+                          receiptMode: e.target.value as LocalPrinterBridgeConfig['receiptMode'],
+                        })
+                      }
+                      className="w-full p-1.5 border border-slate-200 rounded-lg bg-white font-bold text-[11px] text-slate-700"
+                    >
+                      <option value="escpos">إرسال ESC/POS مباشر (المعتمد لـ BIXOLON + قص تلقائي)</option>
+                      <option value="driver">تعريف ويندوز القياسي (للطابعات المكتبية A4)</option>
+                    </select>
+                    <select
+                      value={bridgeCfg.receiptWidthPx}
+                      onChange={(e) =>
+                        updateBridgeCfg({
+                          receiptWidthPx: parseInt(e.target.value, 10) === 576 ? 576 : 512,
+                          receiptWidthMigratedV2: true,
+                        })
+                      }
+                      className="w-full p-1.5 border border-slate-200 rounded-lg bg-white font-bold text-[11px] text-slate-700"
+                    >
+                      <option value={512}>عرض الطباعة: 64mm / 512px (بدون قص يمين لـ BIXOLON — موصى به)</option>
+                      <option value={576}>عرض الطباعة: 72mm / 576px (كامل العرض)</option>
+                    </select>
+                  </div>
                 )}
                 <button
                   type="button"

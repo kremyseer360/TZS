@@ -458,7 +458,7 @@ async function route80mmHtml(html: string, jobName: string): Promise<SmartPrintR
           const escRes = await sendEscPosHtmlToDesktop({
             printerName: bridge.receiptPrinterName,
             html,
-            paperWidthPx: bridge.receiptWidthPx || 576,
+            paperWidthPx: bridge.receiptWidthPx || 512,
             jobName,
           });
           if (escRes.ok) {
@@ -480,7 +480,7 @@ async function route80mmHtml(html: string, jobName: string): Promise<SmartPrintR
         return { route: 'browser-fallback', error: res.error };
       }
 
-      const escPosBytes = await htmlToEscPosBytes(html, bridge.receiptWidthPx || 576);
+      const escPosBytes = await htmlToEscPosBytes(html, bridge.receiptWidthPx || 512);
       const res = await sendRawToBridge({
         printerName: bridge.receiptPrinterName,
         rawBytes: escPosBytes,
