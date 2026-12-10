@@ -62,7 +62,7 @@ export function defaultPrinterBridgeConfig(): LocalPrinterBridgeConfig {
     bridgeUrl: 'http://127.0.0.1:19100',
     receiptPrinterName: '',
     stickerPrinterName: '',
-    receiptMode: isDesktopExeApp() ? 'driver' : 'escpos',
+    receiptMode: 'escpos',
     zebraMode: 'zpl',
     zebraDpi: 203,
     zebraSensor: 'gap',
@@ -83,7 +83,7 @@ export function loadPrinterBridgeConfig(): LocalPrinterBridgeConfig {
         ...defaults,
         ...parsed,
         enabled: isDesktopExeApp() ? parsed.enabled ?? true : Boolean(parsed.enabled),
-        receiptMode: parsed.receiptMode === 'escpos' ? 'escpos' : defaults.receiptMode,
+        receiptMode: parsed.receiptMode === 'driver' ? 'driver' : 'escpos',
         zebraMode: parsed.zebraMode === 'driver' ? 'driver' : 'zpl',
         zebraDpi: parsed.zebraDpi === 300 ? 300 : 203,
         zebraSensor:
@@ -797,18 +797,19 @@ export async function htmlToEscPosBytes(
   html: string,
   paperWidthPx: 576 | 512 = 576
 ): Promise<Uint8Array> {
+  const cssWidthPx = Math.round(paperWidthPx / 2);
   const host = document.createElement('div');
   host.style.position = 'fixed';
   host.style.left = '-10000px';
   host.style.top = '0';
-  host.style.width = `${paperWidthPx}px`;
+  host.style.width = `${cssWidthPx}px`;
   host.style.background = '#ffffff';
   host.style.color = '#000000';
   host.style.direction = 'rtl';
-  host.style.padding = '8px 12px';
+  host.style.padding = '4px 6px 8px 6px';
   host.style.boxSizing = 'border-box';
   host.style.zIndex = '-1';
-  host.innerHTML = `<div style="width:100%; background:#fff; color:#000; font-family:'Cairo','Segoe UI',Tahoma,Arial,sans-serif; zoom:2.1;">${html}</div>`;
+  host.innerHTML = `<div style="width:100%; background:#fff; color:#000; font-family:'Cairo','Segoe UI',Tahoma,Arial,sans-serif;">${html}</div>`;
   document.body.appendChild(host);
 
   try {
@@ -826,9 +827,9 @@ export async function htmlToEscPosBytes(
     );
 
     const canvas = await toCanvas(host, {
-      pixelRatio: 1,
+      pixelRatio: 2,
       backgroundColor: '#ffffff',
-      width: paperWidthPx,
+      width: cssWidthPx,
       cacheBust: false,
       skipFonts: true,
     });

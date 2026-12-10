@@ -793,8 +793,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     }
                     className="w-full p-1.5 border border-slate-200 rounded-lg bg-white font-bold text-[11px] text-slate-700"
                   >
-                    <option value="driver">طباعة صامتة عبر التعريف + ESC/POS تلقائي عند التعذر</option>
-                    <option value="escpos">إرسال ESC/POS خام مباشر (RAW 576px + قص تلقائي)</option>
+                    <option value="escpos">إرسال ESC/POS خام مباشر (موصى به — مقاس 80mm دقيق + قص تلقائي)</option>
+                    <option value="driver">طباعة عبر تعريف ويندوز (للطابعات العادية / GDI)</option>
                   </select>
                 )}
                 <button

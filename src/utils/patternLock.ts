@@ -21,7 +21,9 @@ export interface PatternCoord {
 }
 
 export function getPatternGridCoords(size: number, padRatio = 0.18): PatternCoord[] {
-  const pad = size * padRatio;
+  const normalizedRatio = padRatio >= 1 ? padRatio / 100 : padRatio;
+  const safeRatio = Math.min(0.4, Math.max(0.05, normalizedRatio));
+  const pad = size * safeRatio;
   const step = (size - pad * 2) / 2;
   const coords: PatternCoord[] = [];
   for (let n = 1; n <= 9; n++) {
@@ -162,7 +164,7 @@ export function buildPatternLockSvg(
   strokeColor = '#000000'
 ): string {
   const points = parsePatternPoints(rawPattern);
-  const coords = getPatternGridCoords(100, 18);
+  const coords = getPatternGridCoords(100, 0.18);
   const byNum = new Map(coords.map((c) => [c.num, c]));
   const activeSet = new Set(points);
 

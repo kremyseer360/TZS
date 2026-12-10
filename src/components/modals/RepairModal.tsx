@@ -156,7 +156,7 @@ export const RepairModal: React.FC<RepairModalProps> = ({
     const rect = el.getBoundingClientRect();
     const relX = ((clientX - rect.left) / Math.max(1, rect.width)) * 100;
     const relY = ((clientY - rect.top) / Math.max(1, rect.height)) * 100;
-    const coords = getPatternGridCoords(100, 18);
+    const coords = getPatternGridCoords(100, 0.18);
     for (const pt of coords) {
       if (Math.hypot(relX - pt.x, relY - pt.y) <= 13) {
         addDot(pt.num);
@@ -198,14 +198,14 @@ export const RepairModal: React.FC<RepairModalProps> = ({
     onClose();
   };
 
-  const padCoords = getPatternGridCoords(100, 18);
+  const padCoords = getPatternGridCoords(100, 0.18);
   const padByNum = new Map(padCoords.map((c) => [c.num, c]));
 
   return (
-    <div className="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">
+    <div className="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-3">
       <form
         onSubmit={handleSubmit}
-        className="bg-white rounded-2xl max-w-xl w-full p-5 space-y-3 max-h-[92vh] overflow-y-auto border border-slate-200 shadow-xl"
+        className="bg-white rounded-2xl max-w-2xl w-full p-4 space-y-2.5 max-h-[94vh] overflow-y-auto border border-slate-200 shadow-xl"
       >
         <div className="flex items-center justify-between border-b border-slate-100 pb-2">
           <h3 className="font-extrabold text-sm text-[#151942]">
@@ -222,7 +222,7 @@ export const RepairModal: React.FC<RepairModalProps> = ({
           </button>
         </div>
 
-        <div className="grid grid-cols-2 gap-2.5 text-xs">
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs">
           <input
             type="text"
             value={custName}
@@ -269,7 +269,7 @@ export const RepairModal: React.FC<RepairModalProps> = ({
               setError('');
             }}
             placeholder="وصف العطل وتفاصيل الفحص *"
-            className="p-2 border border-slate-200 rounded-lg col-span-2 outline-none focus:border-cyan-500"
+            className="p-2 border border-slate-200 rounded-lg col-span-2 sm:col-span-2 outline-none focus:border-cyan-500"
           />
           <input
             type="number"
@@ -324,10 +324,10 @@ export const RepairModal: React.FC<RepairModalProps> = ({
             disabled={Boolean(editingRepair && isTech)}
             onChange={(e) => setPasscode(e.target.value)}
             placeholder="رمز القفل (PIN)"
-            className="p-2 border border-slate-200 rounded-lg font-mono col-span-2 outline-none focus:border-cyan-500 disabled:bg-slate-100"
+            className="p-2 border border-slate-200 rounded-lg font-mono outline-none focus:border-cyan-500 disabled:bg-slate-100"
           />
 
-          <div className="col-span-2">
+          <div className="col-span-2 sm:col-span-3">
             <label className="block text-[11px] font-bold text-slate-500 mb-1">
               قطعة غيار من المستودع (تُخصم تلقائياً - اختياري):
             </label>
@@ -402,8 +402,13 @@ export const RepairModal: React.FC<RepairModalProps> = ({
             <div
               ref={padRef}
               dir="ltr"
+              style={{ width: 136, height: 136, flexShrink: 0 }}
               onPointerDown={(e) => {
-                e.currentTarget.setPointerCapture(e.pointerId);
+                try {
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                } catch {
+                  // ignore
+                }
                 setIsDrawingPattern(true);
                 detectDotAtPointer(e.clientX, e.clientY);
               }}
@@ -411,9 +416,18 @@ export const RepairModal: React.FC<RepairModalProps> = ({
                 if (!isDrawingPattern) return;
                 detectDotAtPointer(e.clientX, e.clientY);
               }}
-              onPointerUp={() => setIsDrawingPattern(false)}
+              onPointerUp={(e) => {
+                setIsDrawingPattern(false);
+                try {
+                  if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                    e.currentTarget.releasePointerCapture(e.pointerId);
+                  }
+                } catch {
+                  // ignore
+                }
+              }}
               onPointerCancel={() => setIsDrawingPattern(false)}
-              className="relative w-32 h-32 bg-white rounded-xl border border-slate-200 select-none touch-none shadow-xs"
+              className="relative bg-white rounded-xl border-2 border-slate-300 select-none touch-none shadow-sm overflow-hidden"
             >
               <svg viewBox="0 0 100 100" className="absolute inset-0 w-full h-full pointer-events-none">
                 {pattern.slice(0, -1).map((fromNum, idx) => {
@@ -440,7 +454,7 @@ export const RepairModal: React.FC<RepairModalProps> = ({
                         x2={b.x}
                         y2={b.y}
                         stroke="#7c3aed"
-                        strokeWidth="3.6"
+                        strokeWidth="3.8"
                         strokeLinecap="round"
                       />
                       {dist > 10 && (
@@ -457,23 +471,26 @@ export const RepairModal: React.FC<RepairModalProps> = ({
               {padCoords.map((pt) => {
                 const order = pattern.indexOf(pt.num);
                 const isActive = order !== -1;
+                const isStart = order === 0;
                 return (
                   <button
                     key={pt.num}
                     type="button"
+                    aria-label={`نقطة ${pt.num}`}
                     onClick={() => addDot(pt.num)}
                     style={{
                       left: `${pt.x}%`,
                       top: `${pt.y}%`,
+                      width: 22,
+                      height: 22,
                       transform: `translate(-50%, -50%) scale(${isActive ? 1.15 : 1})`,
+                      backgroundColor: isActive ? '#7c3aed' : '#e2e8f0',
+                      borderColor: isStart ? '#151942' : isActive ? '#ffffff' : '#64748b',
+                      color: isActive ? '#ffffff' : '#475569',
                     }}
-                    className={`absolute w-5 h-5 rounded-full border-2 border-white flex items-center justify-center text-[9px] font-black transition-transform cursor-pointer ${
-                      isActive
-                        ? 'bg-purple-600 text-white ring-2 ring-purple-200'
-                        : 'bg-slate-300 text-transparent ring-1 ring-slate-400 hover:bg-slate-400'
-                    }`}
+                    className="absolute rounded-full border-2 flex items-center justify-center text-[10px] font-black transition-transform cursor-pointer shadow-xs"
                   >
-                    {isActive ? order + 1 : ''}
+                    {isActive ? order + 1 : '•'}
                   </button>
                 );
               })}

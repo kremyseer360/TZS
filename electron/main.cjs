@@ -251,13 +251,18 @@ function printRawWindows({ printerName, base64Data, jobName }) {
 function buildPrintHtmlDoc({ html, mode, wMm = 40, hMm = 25, rasterWidthPx = 576 }) {
   const isSticker = mode === 'sticker';
   const isRaster = mode === 'escpos-raster';
-  const pageSizeCss = isSticker ? `${wMm}mm ${hMm}mm` : '80mm auto';
+  const cssRasterWidthPx = Math.round(rasterWidthPx / 2);
+  const pageSizeCss = isSticker ? `${wMm}mm ${hMm}mm` : '72mm 297mm';
+  const pageRule = isSticker
+    ? `@page { size: ${pageSizeCss}; margin: 0 !important; }`
+    : isRaster
+    ? `@page { margin: 0 !important; }`
+    : `@page { margin: 0 !important; }`;
   const containerCss = isSticker
     ? `width: ${wMm}mm; margin: 0; padding: 0;`
     : isRaster
-    ? `width: ${rasterWidthPx}px; margin: 0; padding: 6px 10px 10px 10px;`
+    ? `width: ${cssRasterWidthPx}px; margin: 0; padding: 4px 6px 8px 6px;`
     : `width: 66mm; margin: 0 auto; padding: 0 3.5mm 3mm 1.5mm;`;
-  const innerZoom = isRaster ? 'zoom: 2.1;' : '';
 
   return `<!DOCTYPE html>
 <html dir="rtl" lang="ar">
@@ -265,7 +270,7 @@ function buildPrintHtmlDoc({ html, mode, wMm = 40, hMm = 25, rasterWidthPx = 576
 <meta charset="UTF-8" />
 <base href="http://127.0.0.1:${staticPort}/" />
 <style>
-  @page { size: ${pageSizeCss}; margin: 0 !important; }
+  ${pageRule}
   html, body {
     margin: 0 !important;
     padding: 0 !important;
@@ -275,8 +280,10 @@ function buildPrintHtmlDoc({ html, mode, wMm = 40, hMm = 25, rasterWidthPx = 576
     font-weight: 800;
     -webkit-print-color-adjust: exact;
     print-color-adjust: exact;
+    ${isRaster ? `width: ${cssRasterWidthPx}px; overflow-x: hidden; scrollbar-width: none;` : ''}
   }
-  .print-wrap { ${containerCss} box-sizing: border-box; direction: rtl; overflow-x: hidden; ${innerZoom} }
+  ${isRaster ? 'html::-webkit-scrollbar, body::-webkit-scrollbar { display: none; width: 0; height: 0; }' : ''}
+  .print-wrap { ${containerCss} box-sizing: border-box; direction: rtl; overflow-x: hidden; }
   .thermal-logo-crisp { image-rendering: pixelated; image-rendering: crisp-edges; }
   .cut-line { border-top: 1.5px dashed #000; margin: 10px 0 8px 0; padding-top: 4px; text-align: center; font-size: 10px; font-weight: 800; }
   .sticker-page {
@@ -368,6 +375,8 @@ function bgraBitmapToEscPos(bitmapBuf, width, height) {
 
 async function printEscPosHtmlWindow({ printerName, html, paperWidthPx = 576, jobName = 'TZS-Receipt' }) {
   const safeW = paperWidthPx === 512 ? 512 : 576;
+  const bandDipH = 440;
+  const bandCssH = bandDipH / 2;
   const fullDoc = buildPrintHtmlDoc({ html, mode: 'escpos-raster', rasterWidthPx: safeW });
 
   const capWin = new BrowserWindow({
@@ -375,17 +384,21 @@ async function printEscPosHtmlWindow({ printerName, html, paperWidthPx = 576, jo
     useContentSize: true,
     enableLargerThanScreen: true,
     width: safeW,
-    height: 900,
+    height: bandDipH,
     backgroundColor: '#ffffff',
     webPreferences: {
       sandbox: false,
       contextIsolation: true,
+      zoomFactor: 2.0,
     },
   });
 
   try {
     await capWin.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(fullDoc)}`);
-    const measuredH = await capWin.webContents.executeJavaScript(`
+    capWin.webContents.setZoomFactor(2.0);
+    await new Promise((r) => setTimeout(r, 40));
+
+    const totalCssH = await capWin.webContents.executeJavaScript(`
       (async () => {
         if (document.fonts && document.fonts.ready) { try { await document.fonts.ready; } catch {} }
         const imgs = Array.from(document.querySelectorAll('img'));
@@ -394,28 +407,55 @@ async function printEscPosHtmlWindow({ printerName, html, paperWidthPx = 576, jo
           return new Promise((r) => { img.onload = r; img.onerror = r; });
         }));
         await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-        return Math.max(80, Math.min(3800, Math.ceil(document.body.scrollHeight || 400)));
+        const wrap = document.querySelector('.print-wrap');
+        const rectH = wrap ? Math.ceil(wrap.getBoundingClientRect().height) : 0;
+        const measured = Math.max(40, Math.min(2600, Math.max(rectH, Math.ceil(document.body.scrollHeight || 200))));
+        const spacer = document.createElement('div');
+        spacer.style.height = '600px';
+        spacer.style.width = '1px';
+        spacer.style.background = '#ffffff';
+        document.body.appendChild(spacer);
+        return measured;
       })()
     `);
 
-    capWin.setContentSize(safeW, measuredH);
-    await new Promise((r) => setTimeout(r, 90));
+    const stripBuffers = [];
+    let totalPhysH = 0;
 
-    const nativeImg = await capWin.webContents.capturePage({
-      x: 0,
-      y: 0,
-      width: safeW,
-      height: measuredH,
-    });
-    const sz = nativeImg.getSize();
-    const bitmap = nativeImg.toBitmap();
-    if (!capWin.isDestroyed()) capWin.close();
+    for (let yCss = 0; yCss < totalCssH; yCss += bandCssH) {
+      const sliceCss = Math.min(bandCssH, totalCssH - yCss);
+      const sliceDip = Math.max(1, Math.round(sliceCss * 2));
 
-    if (!bitmap || bitmap.length < sz.width * sz.height * 4) {
-      return { ok: false, error: 'تعذر تحويل الفاتورة لصورة حرارية ESC/POS.' };
+      await capWin.webContents.executeJavaScript(`
+        window.scrollTo(0, ${yCss});
+        new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      `);
+      await new Promise((r) => setTimeout(r, 25));
+
+      const rawImg = await capWin.webContents.capturePage({
+        x: 0,
+        y: 0,
+        width: safeW,
+        height: sliceDip,
+      });
+      const sz = rawImg.getSize();
+      const normalized =
+        sz.width === safeW && sz.height === sliceDip
+          ? rawImg
+          : rawImg.resize({ width: safeW, height: sliceDip, quality: 'best' });
+      const buf = normalized.toBitmap();
+      if (!buf || buf.length < safeW * sliceDip * 4) {
+        if (!capWin.isDestroyed()) capWin.close();
+        return { ok: false, error: 'تعذر تحويل الفاتورة لصورة حرارية ESC/POS.' };
+      }
+      stripBuffers.push(buf);
+      totalPhysH += sliceDip;
     }
 
-    const escPosBuf = bgraBitmapToEscPos(bitmap, sz.width, sz.height);
+    if (!capWin.isDestroyed()) capWin.close();
+
+    const fullBitmap = Buffer.concat(stripBuffers);
+    const escPosBuf = bgraBitmapToEscPos(fullBitmap, safeW, totalPhysH);
     return await printRawWindows({
       printerName,
       base64Data: escPosBuf.toString('base64'),
