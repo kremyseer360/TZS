@@ -215,6 +215,7 @@ export const Header: React.FC<HeaderProps> = ({
                 <input
                   type="number"
                   min={1}
+                  step="any"
                   value={rateDraft}
                   onChange={(e) => setRateDraft(e.target.value)}
                   onBlur={commitRateDraft}

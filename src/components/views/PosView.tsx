@@ -380,7 +380,7 @@ export const PosView: React.FC<PosViewProps> = ({
                             <input
                               type="number"
                               min={0}
-                              step={cur === 'SYP' ? 500 : 0.5}
+                              step="any"
                               value={displayUnitPrice}
                               onChange={(e) => {
                                 const v = parseFloat(e.target.value) || 0;
@@ -502,7 +502,7 @@ export const PosView: React.FC<PosViewProps> = ({
               <input
                 type="number"
                 min={0}
-                step={cur === 'SYP' ? 1000 : 0.5}
+                step="any"
                 value={discountInput}
                 onChange={(e) => setDiscountInput(e.target.value)}
                 className={`w-24 text-left border rounded-lg px-2 py-1 text-xs font-bold tabular-nums ${
@@ -527,7 +527,7 @@ export const PosView: React.FC<PosViewProps> = ({
                 <input
                   type="number"
                   min={0}
-                  step={cur === 'SYP' ? 5000 : 1}
+                  step="any"
                   placeholder="0"
                   value={paidInput}
                   onChange={(e) => setPaidInput(e.target.value)}

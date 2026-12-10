@@ -151,7 +151,7 @@ export const ShiftModal: React.FC<ShiftModalProps> = ({
                 <input
                   type="number"
                   min={0}
-                  step={cur === 'SYP' ? 5000 : 1}
+                  step="any"
                   autoFocus
                   value={cashInput}
                   onChange={(e) => setCashInput(e.target.value)}
@@ -234,7 +234,7 @@ export const ShiftModal: React.FC<ShiftModalProps> = ({
                 <input
                   type="number"
                   min={0}
-                  step={cur === 'SYP' ? 5000 : 1}
+                  step="any"
                   autoFocus
                   value={cashInput}
                   onChange={(e) => setCashInput(e.target.value)}

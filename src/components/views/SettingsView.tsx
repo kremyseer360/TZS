@@ -968,7 +968,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <label className="font-bold text-slate-600 block mb-1">إزاحة أفقية (مم):</label>
                 <input
                   type="number"
-                  step={0.5}
+                  step="any"
                   min={-6}
                   max={6}
                   value={bridgeCfg.zebraOffsetXmm}
@@ -982,7 +982,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <label className="font-bold text-slate-600 block mb-1">إزاحة عمودية (مم):</label>
                 <input
                   type="number"
-                  step={0.5}
+                  step="any"
                   min={-6}
                   max={6}
                   value={bridgeCfg.zebraOffsetYmm}

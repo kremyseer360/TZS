@@ -429,16 +429,16 @@ export const RepairModal: React.FC<RepairModalProps> = ({
           />
           <input
             type="number"
-            step={isSyp ? 1000 : 0.5}
+            step="any"
             min={0}
             value={price}
             onChange={(e) => setPrice(e.target.value)}
-            placeholder={isSyp ? 'التكلفة المتوقعة (ل.س)' : 'التكلفة المتوقعة ($)'}
+            placeholder={isSyp ? 'التكلفة المتوقعة (ل.س - اختياري)' : 'التكلفة المتوقعة ($ - اختياري)'}
             className="p-2 border border-slate-200 rounded-lg tabular-nums outline-none focus:border-cyan-500"
           />
           <input
             type="number"
-            step={isSyp ? 1000 : 0.5}
+            step="any"
             min={0}
             disabled={Boolean(editingRepair && !isAdmin)}
             value={deposit}

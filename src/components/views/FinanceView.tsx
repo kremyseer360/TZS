@@ -153,7 +153,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                 <input
                   type="number"
                   min={0}
-                  step={cur === 'SYP' ? 5000 : 1}
+                  step="any"
                   value={shiftCashInput}
                   onChange={(e) => setShiftCashInput(e.target.value)}
                   placeholder={`رصيد افتتاح الدرج (${cur === 'SYP' ? 'ل.س' : '$'})`}
@@ -310,7 +310,8 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
             />
             <input
               type="number"
-              step={cur === 'SYP' ? 1000 : 0.5}
+              step="any"
+              min={0}
               value={expAmount}
               onChange={(e) => setExpAmount(e.target.value)}
               placeholder={cur === 'SYP' ? 'المبلغ (ل.س)' : 'المبلغ ($)'}
@@ -340,7 +341,8 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                       />
                       <input
                         type="number"
-                        step={cur === 'SYP' ? 1000 : 0.5}
+                        step="any"
+                        min={0}
                         value={editExpAmount}
                         onChange={(ev) => setEditExpAmount(ev.target.value)}
                         className="w-24 px-2 py-1 border border-cyan-500 rounded-lg text-xs tabular-nums outline-none"

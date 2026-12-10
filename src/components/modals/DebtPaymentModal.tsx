@@ -113,7 +113,7 @@ export const DebtPaymentModal: React.FC<DebtPaymentModalProps> = ({
             </label>
             <input
               type="number"
-              step={isSyp ? 1000 : 0.5}
+              step="any"
               min={0}
               value={amountInput}
               onChange={(e) => {

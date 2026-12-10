@@ -73,7 +73,7 @@ export const CustomItemModal: React.FC<CustomItemModalProps> = ({
           />
           <input
             type="number"
-            step={isSyp ? 500 : 0.5}
+            step="any"
             min={0}
             value={price}
             onChange={(e) => {

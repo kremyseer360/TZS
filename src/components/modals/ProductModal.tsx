@@ -104,8 +104,8 @@ export const ProductModal: React.FC<ProductModalProps> = ({
       barcode: cleanBarcode,
       name: name.trim(),
       category: category.trim() || 'عام',
-      cost: inputCurrency === 'SYP' ? Number((rawCost / rate).toFixed(4)) : rawCost,
-      price: inputCurrency === 'SYP' ? Number((rawPrice / rate).toFixed(4)) : rawPrice,
+      cost: inputCurrency === 'SYP' ? Number((rawCost / rate).toFixed(6)) : rawCost,
+      price: inputCurrency === 'SYP' ? Number((rawPrice / rate).toFixed(6)) : rawPrice,
       stock: Math.max(0, parseInt(stock, 10) || 0),
     });
     onClose();
@@ -191,7 +191,7 @@ export const ProductModal: React.FC<ProductModalProps> = ({
               </label>
               <input
                 type="number"
-                step={inputCurrency === 'SYP' ? 500 : 0.1}
+                step="any"
                 min={0}
                 value={cost}
                 onChange={(e) => setCost(e.target.value)}
@@ -204,7 +204,7 @@ export const ProductModal: React.FC<ProductModalProps> = ({
               </label>
               <input
                 type="number"
-                step={inputCurrency === 'SYP' ? 500 : 0.1}
+                step="any"
                 min={0}
                 value={price}
                 onChange={(e) => setPrice(e.target.value)}
