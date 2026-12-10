@@ -13,11 +13,14 @@ import {
 import { getThermalLogoUrl, TZS_THERMAL_LOGO } from './logoProcessor';
 import {
   buildZebraBatchZpl,
+  buildZebraCalibrateZpl,
   buildZebraDeviceZpl,
   buildZebraProductZpl,
   htmlToEscPosBytes,
+  isDesktopExeApp,
   loadPrinterBridgeConfig,
   sendRawToBridge,
+  sendSilentHtmlToDesktop,
 } from './printerBridge';
 
 function renderThermalLogoBlock(state: StoreState, forPreview = false): string {
@@ -382,6 +385,19 @@ async function route80mmHtml(html: string, jobName: string): Promise<SmartPrintR
   const bridge = loadPrinterBridgeConfig();
   if (bridge.enabled && bridge.receiptPrinterName) {
     try {
+      if (isDesktopExeApp() && bridge.receiptMode !== 'escpos') {
+        const res = await sendSilentHtmlToDesktop({
+          printerName: bridge.receiptPrinterName,
+          html,
+          mode: 'receipt80mm',
+        });
+        if (res.ok) {
+          return { route: 'bridge', printer: bridge.receiptPrinterName };
+        }
+        await triggerPrintWithSize(html, '80mm auto', '66mm');
+        return { route: 'browser-fallback', error: res.error };
+      }
+
       const escPosBytes = await htmlToEscPosBytes(html, bridge.receiptWidthPx || 576);
       const res = await sendRawToBridge({
         printerName: bridge.receiptPrinterName,
@@ -404,6 +420,23 @@ async function route80mmHtml(html: string, jobName: string): Promise<SmartPrintR
   }
   await triggerPrintWithSize(html, '80mm auto', '66mm');
   return { route: 'browser' };
+}
+
+export async function calibrateZebraPrinter(
+  wMm: number,
+  hMm: number
+): Promise<{ ok: boolean; error?: string }> {
+  const bridge = loadPrinterBridgeConfig();
+  if (!bridge.stickerPrinterName) {
+    return { ok: false, error: 'اختر طابعة Zebra ZD220 أولاً من القائمة.' };
+  }
+  const zpl = buildZebraCalibrateZpl(wMm, hMm, bridge);
+  return sendRawToBridge({
+    printerName: bridge.stickerPrinterName,
+    rawBytes: new TextEncoder().encode(zpl),
+    jobName: 'TZS-Zebra-Calibrate-Gap',
+    bridgeUrl: bridge.bridgeUrl,
+  });
 }
 
 export async function smartPrintReceipt(inv: Invoice, state: StoreState): Promise<SmartPrintResult> {
@@ -435,8 +468,39 @@ export async function smartPrintProductStickers(params: {
   primaryCurrency: CurrencyCode;
 }): Promise<SmartPrintResult> {
   const bridge = loadPrinterBridgeConfig();
+  const buildFallbackHtml = () =>
+    buildZebraStickersHtml(
+      params.product,
+      params.wMm,
+      params.hMm,
+      params.copies,
+      params.showPrice,
+      params.showShop,
+      params.exchangeRate,
+      params.primaryCurrency
+    );
+
   if (bridge.enabled && bridge.stickerPrinterName) {
     try {
+      if (isDesktopExeApp() && bridge.zebraMode === 'driver') {
+        const res = await sendSilentHtmlToDesktop({
+          printerName: bridge.stickerPrinterName,
+          html: buildFallbackHtml(),
+          mode: 'sticker',
+          wMm: params.wMm,
+          hMm: params.hMm,
+        });
+        if (res.ok) {
+          return { route: 'bridge', printer: bridge.stickerPrinterName };
+        }
+        await triggerPrintWithSize(
+          buildFallbackHtml(),
+          `${params.wMm}mm ${params.hMm}mm`,
+          `${params.wMm}mm`
+        );
+        return { route: 'browser-fallback', error: res.error };
+      }
+
       const zpl = buildZebraProductZpl({ ...params, bridgeCfg: bridge });
       const rawBytes = new TextEncoder().encode(zpl);
       const res = await sendRawToBridge({
@@ -448,30 +512,18 @@ export async function smartPrintProductStickers(params: {
       if (res.ok) {
         return { route: 'bridge', printer: bridge.stickerPrinterName };
       }
-      const html = buildZebraStickersHtml(
-        params.product,
-        params.wMm,
-        params.hMm,
-        params.copies,
-        params.showPrice,
-        params.showShop,
-        params.exchangeRate,
-        params.primaryCurrency
+      await triggerPrintWithSize(
+        buildFallbackHtml(),
+        `${params.wMm}mm ${params.hMm}mm`,
+        `${params.wMm}mm`
       );
-      await triggerPrintWithSize(html, `${params.wMm}mm ${params.hMm}mm`, `${params.wMm}mm`);
       return { route: 'browser-fallback', error: res.error };
     } catch (err) {
-      const html = buildZebraStickersHtml(
-        params.product,
-        params.wMm,
-        params.hMm,
-        params.copies,
-        params.showPrice,
-        params.showShop,
-        params.exchangeRate,
-        params.primaryCurrency
+      await triggerPrintWithSize(
+        buildFallbackHtml(),
+        `${params.wMm}mm ${params.hMm}mm`,
+        `${params.wMm}mm`
       );
-      await triggerPrintWithSize(html, `${params.wMm}mm ${params.hMm}mm`, `${params.wMm}mm`);
       return {
         route: 'browser-fallback',
         error: err instanceof Error ? err.message : 'ZPL error',
@@ -479,17 +531,11 @@ export async function smartPrintProductStickers(params: {
     }
   }
 
-  const html = buildZebraStickersHtml(
-    params.product,
-    params.wMm,
-    params.hMm,
-    params.copies,
-    params.showPrice,
-    params.showShop,
-    params.exchangeRate,
-    params.primaryCurrency
+  await triggerPrintWithSize(
+    buildFallbackHtml(),
+    `${params.wMm}mm ${params.hMm}mm`,
+    `${params.wMm}mm`
   );
-  await triggerPrintWithSize(html, `${params.wMm}mm ${params.hMm}mm`, `${params.wMm}mm`);
   return { route: 'browser' };
 }
 
@@ -505,6 +551,22 @@ export async function smartPrintBatchStickers(params: {
   const bridge = loadPrinterBridgeConfig();
   if (bridge.enabled && bridge.stickerPrinterName) {
     try {
+      if (isDesktopExeApp() && bridge.zebraMode === 'driver') {
+        const html = buildZebraBatchStickersHtml(params);
+        const res = await sendSilentHtmlToDesktop({
+          printerName: bridge.stickerPrinterName,
+          html,
+          mode: 'sticker',
+          wMm: params.wMm,
+          hMm: params.hMm,
+        });
+        if (res.ok) {
+          return { route: 'bridge', printer: bridge.stickerPrinterName };
+        }
+        await triggerPrintWithSize(html, `${params.wMm}mm ${params.hMm}mm`, `${params.wMm}mm`);
+        return { route: 'browser-fallback', error: res.error };
+      }
+
       const zpl = buildZebraBatchZpl({ ...params, bridgeCfg: bridge });
       const rawBytes = new TextEncoder().encode(zpl);
       const res = await sendRawToBridge({
@@ -542,6 +604,22 @@ export async function smartPrintDeviceSticker(
   const bridge = loadPrinterBridgeConfig();
   if (bridge.enabled && bridge.stickerPrinterName) {
     try {
+      if (isDesktopExeApp() && bridge.zebraMode === 'driver') {
+        const html = buildZebraDeviceStickerHtml(rep, wMm, hMm);
+        const res = await sendSilentHtmlToDesktop({
+          printerName: bridge.stickerPrinterName,
+          html,
+          mode: 'sticker',
+          wMm,
+          hMm,
+        });
+        if (res.ok) {
+          return { route: 'bridge', printer: bridge.stickerPrinterName };
+        }
+        await triggerPrintWithSize(html, `${wMm}mm ${hMm}mm`, `${wMm}mm`);
+        return { route: 'browser-fallback', error: res.error };
+      }
+
       const zpl = buildZebraDeviceZpl({ repair: rep, wMm, hMm, bridgeCfg: bridge });
       const rawBytes = new TextEncoder().encode(zpl);
       const res = await sendRawToBridge({

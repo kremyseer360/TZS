@@ -1,0 +1,29 @@
+appId: com.tzs.techzonestore
+productName: TZS Tech Zone Store
+asar: true
+directories:
+  output: ../release
+files:
+  - main.cjs
+  - preload.cjs
+  - icon.ico
+  - dist/**/*
+win:
+  icon: icon.ico
+  target:
+    - target: nsis
+      arch:
+        - x64
+    - target: portable
+      arch:
+        - x64
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: TZS Store
+  artifactName: TZS-TechZoneStore-Setup-${version}.exe
+portable:
+  artifactName: TZS-TechZoneStore-Portable-${version}.exe

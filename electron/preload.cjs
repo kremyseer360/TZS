@@ -1,0 +1,10 @@
+const { contextBridge, ipcRenderer } = require('electron');
+
+contextBridge.exposeInMainWorld('tzsDesktop', {
+  isDesktopApp: true,
+  platform: process.platform,
+  appVersion: '1.0.0',
+  getPrinters: () => ipcRenderer.invoke('tzs:get-printers'),
+  printRaw: (params) => ipcRenderer.invoke('tzs:print-raw', params),
+  printSilentHtml: (params) => ipcRenderer.invoke('tzs:print-silent-html', params),
+});

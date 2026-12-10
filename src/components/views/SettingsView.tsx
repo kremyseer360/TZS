@@ -24,10 +24,11 @@ import {
   processUploadedLogoTransparent,
   TZS_TRANSPARENT_LOGO,
 } from '../../utils/logoProcessor';
-import { buildCustomReceiptHtml } from '../../utils/printEngine';
+import { buildCustomReceiptHtml, calibrateZebraPrinter } from '../../utils/printEngine';
 import {
   checkPrinterBridgeHealth,
   downloadWindowsPrintBridge,
+  isDesktopExeApp,
   loadPrinterBridgeConfig,
   savePrinterBridgeConfig,
   type BridgeHealthResponse,
@@ -74,6 +75,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   );
   const [bridgeStatus, setBridgeStatus] = useState<BridgeHealthResponse | null>(null);
   const [checkingBridge, setCheckingBridge] = useState(false);
+  const [calibratingZebra, setCalibratingZebra] = useState(false);
+  const [zebraFeedback, setZebraFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+  const isDesktopExe = isDesktopExeApp();
 
   useEffect(() => {
     setCfg(state.receiptCfg);
@@ -99,6 +103,29 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       savePrinterBridgeConfig(next);
       return next;
     });
+  };
+
+  const handleCalibrateZebra = async () => {
+    setCalibratingZebra(true);
+    setZebraFeedback(null);
+    try {
+      const res = await calibrateZebraPrinter(cfg.stickerW || 40, cfg.stickerH || 25);
+      if (res.ok) {
+        playAccountingSound('payment_ok');
+        setZebraFeedback({
+          ok: true,
+          text: 'تم إرسال أمر معايرة الفجوة (~JC) وحفظ المقاس. ستُخرج Zebra ملصقين لضبط البداية ثم تطبع بالملي.',
+        });
+      } else {
+        playAccountingSound('scan_error');
+        setZebraFeedback({
+          ok: false,
+          text: res.error || 'تعذر إرسال أمر المعايرة — تأكد من اختيار طابعة Zebra وتشغيل الجسر أو نسخة EXE.',
+        });
+      }
+    } finally {
+      setCalibratingZebra(false);
+    }
   };
 
   useEffect(() => {
@@ -638,7 +665,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         </div>
 
-        {/* Desktop PWA + Silent Dual-Printer Bridge + Zebra ZD220 Calibration */}
+        {/* Desktop EXE / PWA + Silent Dual-Printer Bridge + Zebra ZD220 Calibration */}
         <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
             <div>
@@ -647,13 +674,22 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <span>تطبيق سطح المكتب وفصل الطابعتين (Bixolon + Zebra ZD220)</span>
               </h3>
               <p className="text-[11px] text-slate-500 mt-0.5">
-                إعدادات محلية خاصة بهذا الكمبيوتر لتوجيه الفواتير لطابعة Bixolon والستيكرات لطابعة Zebra صامتاً بدون نافذة المتصفح.
+                {isDesktopExe
+                  ? 'أنت تعمل الآن على نسخة الكمبيوتر الكاملة (.exe) — الطباعة الصامتة مدمجة ومفصولة تلقائياً بين الطابعتين بدون نوافذ متصفح.'
+                  : 'إعدادات محلية خاصة بهذا الكمبيوتر لتوجيه الفواتير لطابعة Bixolon والستيكرات لطابعة Zebra صامتاً بدون نافذة المتصفح.'}
               </p>
             </div>
-            <PWAInstallButton variant="card" />
+            {isDesktopExe ? (
+              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-extrabold">
+                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                <span>نسخة ويندوز الكاملة EXE</span>
+              </span>
+            ) : (
+              <PWAInstallButton variant="card" />
+            )}
           </div>
 
-          {/* Windows Silent Print Bridge Status & Download */}
+          {/* Windows Silent Print Bridge / Native Desktop Status */}
           <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-3 text-xs">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
@@ -664,14 +700,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 />
                 <div>
                   <div className="font-extrabold text-[#151942]">
-                    حالة جسر الطباعة المحلي لويندوز:{' '}
+                    {isDesktopExe ? 'حالة الطابعات المباشرة بالنظام:' : 'حالة جسر الطباعة المحلي لويندوز:'}{' '}
                     <span
                       className={
                         bridgeStatus?.ok ? 'text-emerald-700' : 'text-amber-700'
                       }
                     >
                       {bridgeStatus?.ok
-                        ? `متصل وجاهز (${bridgeStatus.printers.length} طابعة مكتشفة)`
+                        ? isDesktopExe
+                          ? `متصل مباشرة (${bridgeStatus.printers.length} طابعة ويندوز مكتشفة)`
+                          : `متصل وجاهز (${bridgeStatus.printers.length} طابعة مكتشفة)`
                         : 'غير مشغّل على هذا الجهاز (سيُستخدم المتصفح احتياطياً)'}
                     </span>
                   </div>
@@ -685,23 +723,26 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   className="bg-white border border-slate-200 hover:bg-slate-100 px-3 py-1.5 rounded-lg font-bold text-slate-700 flex items-center gap-1 cursor-pointer"
                 >
                   <RefreshCw className={`w-3 h-3 ${checkingBridge ? 'animate-spin' : ''}`} />
-                  <span>فحص الطابعات</span>
+                  <span>تحديث الطابعات</span>
                 </button>
-                <button
-                  type="button"
-                  onClick={downloadWindowsPrintBridge}
-                  className="bg-[#151942] hover:bg-[#232966] text-white px-3 py-1.5 rounded-lg font-bold flex items-center gap-1 cursor-pointer"
-                >
-                  <Download className="w-3 h-3" />
-                  <span>تحميل مشغّل ويندوز (.cmd)</span>
-                </button>
+                {!isDesktopExe && (
+                  <button
+                    type="button"
+                    onClick={downloadWindowsPrintBridge}
+                    className="bg-[#151942] hover:bg-[#232966] text-white px-3 py-1.5 rounded-lg font-bold flex items-center gap-1 cursor-pointer"
+                  >
+                    <Download className="w-3 h-3" />
+                    <span>تحميل مشغّل ويندوز (.cmd)</span>
+                  </button>
+                )}
               </div>
             </div>
 
-            <div className="text-[11px] text-slate-600 leading-relaxed bg-white border border-slate-200 rounded-lg p-2.5">
-              <strong>طريقة التشغيل على كمبيوتر المحل (مرة واحدة فقط):</strong>{' '}
-              حمّل ملف <code className="font-mono bg-slate-100 px-1 rounded" dir="ltr">TZS-PrintBridge.cmd</code> وشغّله بنقرتين على ويندوز (لا يحتاج تثبيت أي برامج). يمكنك وضع اختصار له داخل مجلد بدء التشغيل (<code className="font-mono bg-slate-100 px-1 rounded" dir="ltr">shell:startup</code>) ليعمل تلقائياً عند تشغيل الكمبيوتر.
-            </div>
+            {!isDesktopExe && (
+              <div className="text-[11px] text-slate-600 leading-relaxed bg-white border border-slate-200 rounded-lg p-2.5">
+                <strong>لأفضل أداء بدون متصفح:</strong> يمكنك تحميل تطبيق الكمبيوتر الكامل (<strong>Setup.exe</strong> أو <strong>Portable.exe</strong>) من تبويب <strong>Actions ← Build Windows Desktop App (.exe)</strong> على GitHub، أو استخدام الجسر السريع <code className="font-mono bg-slate-100 px-1 rounded" dir="ltr">TZS-PrintBridge.cmd</code> عند العمل من المتصفح.
+              </div>
+            )}
 
             <label className="flex items-center gap-2 font-extrabold text-[#151942] cursor-pointer pt-1">
               <input
@@ -710,12 +751,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 onChange={(e) => updateBridgeCfg({ enabled: e.target.checked })}
                 className="accent-purple-600"
               />
-              <span>تفعيل التوجيه التلقائي الصامت للطابعتين عبر الجسر المحلي</span>
+              <span>تفعيل التوجيه التلقائي الصامت للطابعتين (بدون أي نافذة طباعة)</span>
             </label>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="font-bold text-slate-700 block mb-1">
+              <div className="space-y-2">
+                <label className="font-bold text-slate-700 block">
                   طابعة الفواتير والورشة (80mm — Bixolon E300):
                 </label>
                 {bridgeStatus?.printers && bridgeStatus.printers.length > 0 ? (
@@ -742,10 +783,24 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     className="w-full p-2 border border-slate-200 rounded-lg bg-white font-mono text-[11px]"
                   />
                 )}
+                {isDesktopExe && (
+                  <select
+                    value={bridgeCfg.receiptMode}
+                    onChange={(e) =>
+                      updateBridgeCfg({
+                        receiptMode: e.target.value as LocalPrinterBridgeConfig['receiptMode'],
+                      })
+                    }
+                    className="w-full p-1.5 border border-slate-200 rounded-lg bg-white font-bold text-[11px] text-slate-700"
+                  >
+                    <option value="driver">طباعة صامتة عبر التعريف (خط حاد وقص تلقائي)</option>
+                    <option value="escpos">إرسال ESC/POS خام مباشر (RAW)</option>
+                  </select>
+                )}
               </div>
 
-              <div>
-                <label className="font-bold text-slate-700 block mb-1">
+              <div className="space-y-2">
+                <label className="font-bold text-slate-700 block">
                   طابعة الستيكرات (40×25mm — Zebra ZD220):
                 </label>
                 {bridgeStatus?.printers && bridgeStatus.printers.length > 0 ? (
@@ -772,6 +827,20 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     className="w-full p-2 border border-slate-200 rounded-lg bg-white font-mono text-[11px]"
                   />
                 )}
+                {isDesktopExe && (
+                  <select
+                    value={bridgeCfg.zebraMode}
+                    onChange={(e) =>
+                      updateBridgeCfg({
+                        zebraMode: e.target.value as LocalPrinterBridgeConfig['zebraMode'],
+                      })
+                    }
+                    className="w-full p-1.5 border border-slate-200 rounded-lg bg-white font-bold text-[11px] text-slate-700"
+                  >
+                    <option value="zpl">ZPL II خام (موصى به — يطبع بالملي بدقة تامة)</option>
+                    <option value="driver">طباعة صامتة عبر التعريف (40×25mm بدون هوامش)</option>
+                  </select>
+                )}
               </div>
             </div>
           </div>
@@ -783,15 +852,38 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <Sliders className="w-3.5 h-3.5 text-cyan-600" />
                 <span>ضبط مقاس ومعايرة Zebra ZD220 (حل الطباعة بين ستيكرين)</span>
               </div>
-              <button
-                type="button"
-                onClick={() => onPrintTestSticker(cfg)}
-                className="bg-purple-700 hover:bg-purple-800 text-white px-3 py-1.5 rounded-lg font-bold flex items-center gap-1 cursor-pointer"
-              >
-                <Printer className="w-3 h-3" />
-                <span>ستيكر تجربة (40×25mm)</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => void handleCalibrateZebra()}
+                  disabled={calibratingZebra}
+                  className="bg-cyan-700 hover:bg-cyan-800 disabled:opacity-50 text-white px-3 py-1.5 rounded-lg font-bold flex items-center gap-1 cursor-pointer"
+                >
+                  <RefreshCw className={`w-3 h-3 ${calibratingZebra ? 'animate-spin' : ''}`} />
+                  <span>معايرة حساس الفجوة (~JC)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onPrintTestSticker(cfg)}
+                  className="bg-purple-700 hover:bg-purple-800 text-white px-3 py-1.5 rounded-lg font-bold flex items-center gap-1 cursor-pointer"
+                >
+                  <Printer className="w-3 h-3" />
+                  <span>ستيكر تجربة ({cfg.stickerW}×{cfg.stickerH}mm)</span>
+                </button>
+              </div>
             </div>
+
+            {zebraFeedback && (
+              <div
+                className={`p-2.5 rounded-lg border font-bold text-[11px] ${
+                  zebraFeedback.ok
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                    : 'bg-rose-50 border-rose-200 text-rose-800'
+                }`}
+              >
+                {zebraFeedback.text}
+              </div>
+            )}
 
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
               <div>

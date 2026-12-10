@@ -4,11 +4,42 @@ import { formatPrimaryMoney, formatSecondaryMoney } from './helpers';
 
 export const PRINTER_BRIDGE_STORAGE_KEY = 'tzs_local_printer_bridge_v1';
 
+export interface TzsDesktopApi {
+  isDesktopApp: boolean;
+  platform: string;
+  appVersion?: string;
+  getPrinters: () => Promise<string[]>;
+  printRaw: (params: {
+    printerName: string;
+    base64Data: string;
+    jobName: string;
+  }) => Promise<{ ok: boolean; error?: string }>;
+  printSilentHtml: (params: {
+    printerName: string;
+    html: string;
+    mode: 'receipt80mm' | 'sticker';
+    wMm?: number;
+    hMm?: number;
+  }) => Promise<{ ok: boolean; error?: string }>;
+}
+
+declare global {
+  interface Window {
+    tzsDesktop?: TzsDesktopApi;
+  }
+}
+
+export function isDesktopExeApp(): boolean {
+  return Boolean(typeof window !== 'undefined' && window.tzsDesktop?.isDesktopApp);
+}
+
 export interface LocalPrinterBridgeConfig {
   enabled: boolean;
   bridgeUrl: string;
   receiptPrinterName: string;
   stickerPrinterName: string;
+  receiptMode: 'driver' | 'escpos';
+  zebraMode: 'zpl' | 'driver';
   zebraDpi: 203 | 300;
   zebraSensor: 'gap' | 'continuous' | 'mark';
   zebraOffsetXmm: number;
@@ -19,10 +50,12 @@ export interface LocalPrinterBridgeConfig {
 
 export function defaultPrinterBridgeConfig(): LocalPrinterBridgeConfig {
   return {
-    enabled: false,
+    enabled: isDesktopExeApp(),
     bridgeUrl: 'http://127.0.0.1:19100',
     receiptPrinterName: '',
     stickerPrinterName: '',
+    receiptMode: isDesktopExeApp() ? 'driver' : 'escpos',
+    zebraMode: 'zpl',
     zebraDpi: 203,
     zebraSensor: 'gap',
     zebraOffsetXmm: 0,
@@ -33,13 +66,17 @@ export function defaultPrinterBridgeConfig(): LocalPrinterBridgeConfig {
 }
 
 export function loadPrinterBridgeConfig(): LocalPrinterBridgeConfig {
+  const defaults = defaultPrinterBridgeConfig();
   try {
     const raw = localStorage.getItem(PRINTER_BRIDGE_STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<LocalPrinterBridgeConfig>;
       return {
-        ...defaultPrinterBridgeConfig(),
+        ...defaults,
         ...parsed,
+        enabled: isDesktopExeApp() ? parsed.enabled ?? true : Boolean(parsed.enabled),
+        receiptMode: parsed.receiptMode === 'escpos' ? 'escpos' : defaults.receiptMode,
+        zebraMode: parsed.zebraMode === 'driver' ? 'driver' : 'zpl',
         zebraDpi: parsed.zebraDpi === 300 ? 300 : 203,
         zebraSensor:
           parsed.zebraSensor === 'continuous' || parsed.zebraSensor === 'mark'
@@ -54,7 +91,7 @@ export function loadPrinterBridgeConfig(): LocalPrinterBridgeConfig {
   } catch {
     // ignore corrupt localStorage
   }
-  return defaultPrinterBridgeConfig();
+  return defaults;
 }
 
 export function savePrinterBridgeConfig(cfg: LocalPrinterBridgeConfig): void {
@@ -63,6 +100,7 @@ export function savePrinterBridgeConfig(cfg: LocalPrinterBridgeConfig): void {
 
 export interface BridgeHealthResponse {
   ok: boolean;
+  mode?: 'desktop-exe' | 'local-bridge';
   version?: string;
   printers: string[];
   error?: string;
@@ -76,6 +114,25 @@ function normalizeBridgeUrl(url: string): string {
 export async function checkPrinterBridgeHealth(
   bridgeUrl?: string
 ): Promise<BridgeHealthResponse> {
+  if (isDesktopExeApp() && window.tzsDesktop) {
+    try {
+      const printers = await window.tzsDesktop.getPrinters();
+      return {
+        ok: true,
+        mode: 'desktop-exe',
+        version: window.tzsDesktop.appVersion || 'EXE',
+        printers: Array.isArray(printers) ? printers : [],
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        mode: 'desktop-exe',
+        printers: [],
+        error: err instanceof Error ? err.message : 'Desktop printer check failed',
+      };
+    }
+  }
+
   const base = normalizeBridgeUrl(bridgeUrl || loadPrinterBridgeConfig().bridgeUrl);
   try {
     const controller = new AbortController();
@@ -86,7 +143,7 @@ export async function checkPrinterBridgeHealth(
     });
     window.clearTimeout(timer);
     if (!res.ok) {
-      return { ok: false, printers: [], error: `HTTP ${res.status}` };
+      return { ok: false, mode: 'local-bridge', printers: [], error: `HTTP ${res.status}` };
     }
     const data = (await res.json()) as {
       ok?: boolean;
@@ -95,12 +152,14 @@ export async function checkPrinterBridgeHealth(
     };
     return {
       ok: Boolean(data.ok),
+      mode: 'local-bridge',
       version: data.version,
       printers: Array.isArray(data.printers) ? data.printers : [],
     };
   } catch (err) {
     return {
       ok: false,
+      mode: 'local-bridge',
       printers: [],
       error: err instanceof Error ? err.message : 'Bridge offline',
     };
@@ -123,11 +182,21 @@ export async function sendRawToBridge(params: {
   jobName: string;
   bridgeUrl?: string;
 }): Promise<{ ok: boolean; error?: string }> {
-  const cfg = loadPrinterBridgeConfig();
-  const base = normalizeBridgeUrl(params.bridgeUrl || cfg.bridgeUrl);
   if (!params.printerName) {
     return { ok: false, error: 'لم يتم تحديد اسم الطابعة.' };
   }
+
+  const base64Data = bytesToBase64(params.rawBytes);
+  if (isDesktopExeApp() && window.tzsDesktop) {
+    return window.tzsDesktop.printRaw({
+      printerName: params.printerName,
+      base64Data,
+      jobName: params.jobName,
+    });
+  }
+
+  const cfg = loadPrinterBridgeConfig();
+  const base = normalizeBridgeUrl(params.bridgeUrl || cfg.bridgeUrl);
   try {
     const controller = new AbortController();
     const timer = window.setTimeout(() => controller.abort(), 6000);
@@ -136,7 +205,7 @@ export async function sendRawToBridge(params: {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         printerName: params.printerName,
-        base64Data: bytesToBase64(params.rawBytes),
+        base64Data,
         jobName: params.jobName,
       }),
       signal: controller.signal,
@@ -153,6 +222,22 @@ export async function sendRawToBridge(params: {
       error: err instanceof Error ? err.message : 'تعذر الاتصال بجسر الطباعة المحلي.',
     };
   }
+}
+
+export async function sendSilentHtmlToDesktop(params: {
+  printerName: string;
+  html: string;
+  mode: 'receipt80mm' | 'sticker';
+  wMm?: number;
+  hMm?: number;
+}): Promise<{ ok: boolean; error?: string }> {
+  if (!isDesktopExeApp() || !window.tzsDesktop) {
+    return { ok: false, error: 'Desktop EXE API unavailable' };
+  }
+  if (!params.printerName) {
+    return { ok: false, error: 'لم يتم تحديد اسم الطابعة.' };
+  }
+  return window.tzsDesktop.printSilentHtml(params);
 }
 
 /**
@@ -244,6 +329,7 @@ function zplHeaderBlock(wMm: number, hMm: number, cfg: LocalPrinterBridgeConfig)
     `~SD${darkness}`,
     '^PR3,3',
     mediaTrack,
+    '^MMT',
     `^PW${wDots}`,
     `^LL${hDots}`,
     '^LH0,0',
@@ -252,6 +338,32 @@ function zplHeaderBlock(wMm: number, hMm: number, cfg: LocalPrinterBridgeConfig)
   ].join('\n');
 
   return { wDots, hDots, header };
+}
+
+/**
+ * Sends Zebra ZD220 hardware gap-sensor calibration (~JC) and saves 40x25mm Gap settings (^JUS).
+ */
+export function buildZebraCalibrateZpl(
+  wMm: number,
+  hMm: number,
+  cfg: LocalPrinterBridgeConfig = loadPrinterBridgeConfig()
+): string {
+  const dotsPerMm = cfg.zebraDpi === 300 ? 11.811 : 8;
+  const wDots = Math.max(120, Math.round(wMm * dotsPerMm));
+  const hDots = Math.max(80, Math.round(hMm * dotsPerMm));
+  const mediaTrack =
+    cfg.zebraSensor === 'continuous' ? '^MNN' : cfg.zebraSensor === 'mark' ? '^MNM' : '^MNY';
+
+  return [
+    '~JC',
+    '^XA',
+    mediaTrack,
+    '^MMT',
+    `^PW${wDots}`,
+    `^LL${hDots}`,
+    '^JUS',
+    '^XZ',
+  ].join('\n');
 }
 
 /**
@@ -334,9 +446,9 @@ export function buildZebraProductZpl(params: {
   const parts = [
     header,
     topGfa,
+    `^A0N,${hrFontSize},${hrFontSize}`,
     `^BY${moduleWidth},2,${availBarcodeH}`,
     `^FO${barcodeX},${barcodeY}^BCN,${availBarcodeH},Y,N,N^FD${cleanCode}^FS`,
-    `^A0N,${hrFontSize},${hrFontSize}`,
   ];
   if (botGfa) parts.push(botGfa);
   parts.push(`^PQ${qty},0,1,Y`);
@@ -545,18 +657,18 @@ export function generateWindowsPrintBridgeCmd(): string {
     'using System;',
     'using System.Runtime.InteropServices;',
     'public class TzsRawPrinter {',
-    '  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Ansi)]',
-    '  public class DOCINFOA {',
-    '    [MarshalAs(UnmanagedType.LPStr)] public string pDocName;',
-    '    [MarshalAs(UnmanagedType.LPStr)] public string pOutputFile;',
-    '    [MarshalAs(UnmanagedType.LPStr)] public string pDataType;',
+    '  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]',
+    '  public class DOCINFOW {',
+    '    [MarshalAs(UnmanagedType.LPWStr)] public string pDocName;',
+    '    [MarshalAs(UnmanagedType.LPWStr)] public string pOutputFile;',
+    '    [MarshalAs(UnmanagedType.LPWStr)] public string pDataType;',
     '  }',
-    '  [DllImport("winspool.Drv", EntryPoint="OpenPrinterA", SetLastError=true, CharSet=CharSet.Ansi)]',
+    '  [DllImport("winspool.Drv", EntryPoint="OpenPrinterW", SetLastError=true, CharSet=CharSet.Unicode)]',
     '  public static extern bool OpenPrinter(string src, out IntPtr hPrinter, IntPtr pd);',
     '  [DllImport("winspool.Drv", SetLastError=true)]',
     '  public static extern bool ClosePrinter(IntPtr hPrinter);',
-    '  [DllImport("winspool.Drv", EntryPoint="StartDocPrinterA", SetLastError=true, CharSet=CharSet.Ansi)]',
-    '  public static extern bool StartDocPrinter(IntPtr hPrinter, int level, [In, MarshalAs(UnmanagedType.LPStruct)] DOCINFOA di);',
+    '  [DllImport("winspool.Drv", EntryPoint="StartDocPrinterW", SetLastError=true, CharSet=CharSet.Unicode)]',
+    '  public static extern bool StartDocPrinter(IntPtr hPrinter, int level, [In, MarshalAs(UnmanagedType.LPStruct)] DOCINFOW di);',
     '  [DllImport("winspool.Drv", SetLastError=true)]',
     '  public static extern bool EndDocPrinter(IntPtr hPrinter);',
     '  [DllImport("winspool.Drv", SetLastError=true)]',
@@ -568,7 +680,7 @@ export function generateWindowsPrintBridgeCmd(): string {
     '',
     '  public static string SendBytes(string printerName, byte[] data, string docName) {',
     '    IntPtr hPrinter = IntPtr.Zero;',
-    '    DOCINFOA di = new DOCINFOA { pDocName = string.IsNullOrEmpty(docName) ? "TZS Print Job" : docName, pDataType = "RAW" };',
+    '    DOCINFOW di = new DOCINFOW { pDocName = string.IsNullOrEmpty(docName) ? "TZS Print Job" : docName, pDataType = "RAW" };',
     '    if (!OpenPrinter(printerName.Normalize(), out hPrinter, IntPtr.Zero)) {',
     '      return "OpenPrinter failed (Win32=" + Marshal.GetLastWin32Error() + ") for: " + printerName;',
     '    }',

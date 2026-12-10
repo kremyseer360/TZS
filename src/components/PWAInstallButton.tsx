@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { CheckCircle2, MonitorDown, Smartphone, X } from 'lucide-react';
 import { usePWAInstall } from '../hooks/usePWAInstall';
+import { isDesktopExeApp } from '../utils/printerBridge';
 
 interface PWAInstallButtonProps {
   variant?: 'header' | 'card';
@@ -9,6 +10,10 @@ interface PWAInstallButtonProps {
 export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ variant = 'header' }) => {
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const [showGuide, setShowGuide] = useState(false);
+
+  if (isDesktopExeApp()) {
+    return null;
+  }
 
   if (isInstalled) {
     if (variant === 'card') {

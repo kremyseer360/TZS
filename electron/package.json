@@ -1,0 +1,12 @@
+{
+  "name": "tzs-tech-zone-store",
+  "productName": "TZS Tech Zone Store",
+  "version": "1.0.0",
+  "description": "تك زون ستور - نظام نقاط البيع ومركز الصيانة والمستودع",
+  "author": "Tech Zone Store",
+  "main": "main.cjs",
+  "devDependencies": {
+    "electron": "^35.0.0",
+    "electron-builder": "^26.0.12"
+  }
+}
