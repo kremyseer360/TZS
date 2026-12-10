@@ -1,8 +1,91 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Undo2, X } from 'lucide-react';
+import { Gamepad2, Laptop, Smartphone, Undo2, Wrench, X } from 'lucide-react';
 import type { CurrencyCode, Product, RepairOrder, StaffRole } from '../../types';
 import { formatPrimaryMoney } from '../../utils/helpers';
 import { getPatternGridCoords } from '../../utils/patternLock';
+
+type DeviceCategory = 'mobile' | 'console' | 'pc' | 'other';
+
+interface DevicePreset {
+  id: DeviceCategory;
+  label: string;
+  devicePlaceholder: string;
+  serialPlaceholder: string;
+  accessoriesPlaceholder: string;
+  passcodePlaceholder: string;
+  checks: string[];
+  quickDevices: string[];
+  showPatternByDefault: boolean;
+}
+
+const DEVICE_PRESETS: Record<DeviceCategory, DevicePreset> = {
+  mobile: {
+    id: 'mobile',
+    label: 'موبايل / تابلت',
+    devicePlaceholder: 'نوع الجهاز (مثلاً: iPhone 13 Pro) *',
+    serialPlaceholder: 'IMEI / السيريال (اختياري)',
+    accessoriesPlaceholder: 'الملحقات (كفر، شريحة، شاحن...)',
+    passcodePlaceholder: 'رمز القفل (PIN)',
+    checks: ['الشاشة سليمة', 'الشحن يعمل', 'الكاميرات سليمة', 'البصمة/FaceID', 'الصوت والسماعات'],
+    quickDevices: [],
+    showPatternByDefault: true,
+  },
+  console: {
+    id: 'console',
+    label: 'بلي ستيشن / ألعاب',
+    devicePlaceholder: 'الجهاز (مثلاً: PlayStation 5 / يد تحكم) *',
+    serialPlaceholder: 'السيريال SN / الموديل (مثلاً: CFI-1200)',
+    accessoriesPlaceholder: 'الملحقات (يد تحكم، كابل HDMI، كهرباء، سيدي...)',
+    passcodePlaceholder: 'رمز الحساب / القفل (اختياري)',
+    checks: ['منفذ HDMI سليم', 'منفذ الطاقة سليم', 'قارئ الأقراص يعمل', 'الأيدي سليمة', 'صوت المروحة طبيعي'],
+    quickDevices: ['PlayStation 5', 'PS4 Pro', 'PS4 Slim', 'يد تحكم DualSense', 'يد تحكم PS4', 'Xbox'],
+    showPatternByDefault: false,
+  },
+  pc: {
+    id: 'pc',
+    label: 'كمبيوتر / لابتوب',
+    devicePlaceholder: 'نوع الكمبيوتر / اللابتوب (مثلاً: Dell Latitude) *',
+    serialPlaceholder: 'السيريال SN / رقم القطعة (اختياري)',
+    accessoriesPlaceholder: 'الملحقات (شاحن، حقيبة، ماوس، فلاشة...)',
+    passcodePlaceholder: 'كلمة مرور الويندوز / BIOS (اختياري)',
+    checks: ['الشاشة سليمة', 'لوحة المفاتيح والتاتش', 'البطارية والشاحن', 'منافذ USB / HDMI', 'الأقراص والبيانات سليمة'],
+    quickDevices: ['لابتوب', 'كمبيوتر مكتبي PC', 'شاشة كمبيوتر', 'كرت شاشة'],
+    showPatternByDefault: false,
+  },
+  other: {
+    id: 'other',
+    label: 'أجهزة أخرى',
+    devicePlaceholder: 'اسم ونوع الجهاز (راوتر، سماعة، ساعة، تلفاز...) *',
+    serialPlaceholder: 'السيريال / الموديل (اختياري)',
+    accessoriesPlaceholder: 'الملحقات (محول كهرباء، كابل، جهاز تحكم...)',
+    passcodePlaceholder: 'رمز أو كلمة سر (اختياري)',
+    checks: ['الهيكل سليم', 'التشغيل والكهرباء', 'المنافذ والأزرار سليمة', 'المرفقات كاملة'],
+    quickDevices: [],
+    showPatternByDefault: false,
+  },
+};
+
+function inferCategoryFromRepair(rep: RepairOrder): DeviceCategory {
+  const joined = `${rep.device} ${(rep.checks || []).join(' ')}`.toLowerCase();
+  if (
+    /playstation|ps4|ps5|xbox|nintendo|dualsense|dualshock|بلي|بلاي|ستيشن|سوني|يد تحكم|منفذ hdmi|قارئ الأقراص/.test(
+      joined
+    )
+  ) {
+    return 'console';
+  }
+  if (
+    /laptop|desktop|pc|dell|hp|lenovo|asus|msi|acer|macbook|لابتوب|كمبيوتر|حاسب|لوحة المفاتيح|التاتش/.test(
+      joined
+    )
+  ) {
+    return 'pc';
+  }
+  if (rep.pattern || /iphone|samsung|xiaomi|redmi|oppo|huawei|honor|موبايل|البصمة|faceid|الشحن/.test(joined)) {
+    return 'mobile';
+  }
+  return 'other';
+}
 
 interface RepairModalProps {
   open: boolean;
@@ -33,7 +116,6 @@ interface RepairModalProps {
   }) => void;
 }
 
-const DEFAULT_CHECKS = ['الشاشة سليمة', 'الشحن يعمل', 'الكاميرات سليمة', 'البصمة/FaceID', 'الصوت والسماعات'];
 const AUTO_STICKER_KEY = 'tzs_repair_auto_sticker_v1';
 
 export const RepairModal: React.FC<RepairModalProps> = ({
@@ -46,6 +128,8 @@ export const RepairModal: React.FC<RepairModalProps> = ({
   onClose,
   onSave,
 }) => {
+  const [deviceCategory, setDeviceCategory] = useState<DeviceCategory>('mobile');
+  const [showPatternPad, setShowPatternPad] = useState(true);
   const [custName, setCustName] = useState('');
   const [custPhone, setCustPhone] = useState('');
   const [device, setDevice] = useState('');
@@ -59,7 +143,7 @@ export const RepairModal: React.FC<RepairModalProps> = ({
   const [assignedTech, setAssignedTech] = useState('');
   const [passcode, setPasscode] = useState('');
   const [partId, setPartId] = useState('');
-  const [checks, setChecks] = useState<string[]>(DEFAULT_CHECKS);
+  const [checks, setChecks] = useState<string[]>(DEVICE_PRESETS.mobile.checks);
   const [pattern, setPattern] = useState<number[]>([]);
   const [isDrawingPattern, setIsDrawingPattern] = useState(false);
   const [printSticker, setPrintSticker] = useState<boolean>(() => {
@@ -81,6 +165,9 @@ export const RepairModal: React.FC<RepairModalProps> = ({
   useEffect(() => {
     if (!open) return;
     if (editingRepair) {
+      const cat = inferCategoryFromRepair(editingRepair);
+      setDeviceCategory(cat);
+      setShowPatternPad(Boolean(editingRepair.pattern) || DEVICE_PRESETS[cat].showPatternByDefault);
       setCustName(editingRepair.custName || '');
       setCustPhone(editingRepair.custPhone || '');
       setDevice(editingRepair.device || '');
@@ -106,7 +193,9 @@ export const RepairModal: React.FC<RepairModalProps> = ({
       setAssignedTech(editingRepair.assignedTech || '');
       setPasscode(editingRepair.passcode || '');
       setPartId(editingRepair.partId || '');
-      setChecks(Array.isArray(editingRepair.checks) ? editingRepair.checks : DEFAULT_CHECKS);
+      setChecks(
+        Array.isArray(editingRepair.checks) ? editingRepair.checks : DEVICE_PRESETS[cat].checks
+      );
       setPattern(
         editingRepair.pattern
           ? editingRepair.pattern
@@ -118,6 +207,8 @@ export const RepairModal: React.FC<RepairModalProps> = ({
       setIsDrawingPattern(false);
       setError('');
     } else {
+      setDeviceCategory('mobile');
+      setShowPatternPad(true);
       setCustName('');
       setCustPhone('');
       setDevice('');
@@ -131,7 +222,7 @@ export const RepairModal: React.FC<RepairModalProps> = ({
       setAssignedTech('');
       setPasscode('');
       setPartId('');
-      setChecks(DEFAULT_CHECKS);
+      setChecks(DEVICE_PRESETS.mobile.checks);
       setPattern([]);
       setIsDrawingPattern(false);
       setError('');
@@ -139,6 +230,18 @@ export const RepairModal: React.FC<RepairModalProps> = ({
   }, [open, editingRepair, isSyp, rate]);
 
   if (!open) return null;
+
+  const preset = DEVICE_PRESETS[deviceCategory];
+  const checkOptions = Array.from(new Set([...preset.checks, ...checks]));
+
+  const handleCategoryChange = (nextCat: DeviceCategory) => {
+    setDeviceCategory(nextCat);
+    const nextPreset = DEVICE_PRESETS[nextCat];
+    if (!editingRepair) {
+      setChecks(nextPreset.checks);
+    }
+    setShowPatternPad(pattern.length > 0 || nextPreset.showPatternByDefault);
+  };
 
   const toggleCheck = (val: string) => {
     setChecks((prev) =>
@@ -191,7 +294,7 @@ export const RepairModal: React.FC<RepairModalProps> = ({
       assignedTech: assignedTech.trim(),
       partId,
       passcode: passcode.trim(),
-      pattern: pattern.join('→'),
+      pattern: showPatternPad || pattern.length > 0 ? pattern.join('→') : '',
       checks,
       printSticker: !editingRepair && printSticker,
     });
@@ -200,6 +303,13 @@ export const RepairModal: React.FC<RepairModalProps> = ({
 
   const padCoords = getPatternGridCoords(100, 0.18);
   const padByNum = new Map(padCoords.map((c) => [c.num, c]));
+
+  const categoryTabs: { id: DeviceCategory; icon: React.ReactNode; label: string }[] = [
+    { id: 'mobile', icon: <Smartphone className="w-3.5 h-3.5" />, label: 'موبايل / تابلت' },
+    { id: 'console', icon: <Gamepad2 className="w-3.5 h-3.5" />, label: 'بلي ستيشن / ألعاب' },
+    { id: 'pc', icon: <Laptop className="w-3.5 h-3.5" />, label: 'كمبيوتر / لابتوب' },
+    { id: 'other', icon: <Wrench className="w-3.5 h-3.5" />, label: 'أجهزة أخرى' },
+  ];
 
   return (
     <div className="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-3">
@@ -221,6 +331,52 @@ export const RepairModal: React.FC<RepairModalProps> = ({
             <X className="w-4 h-4" />
           </button>
         </div>
+
+        {/* Device Category Tabs */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-[11px]">
+          {categoryTabs.map((tab) => {
+            const active = deviceCategory === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => handleCategoryChange(tab.id)}
+                className={`py-2 px-2.5 rounded-xl font-extrabold flex items-center justify-center gap-1.5 border transition cursor-pointer ${
+                  active
+                    ? 'bg-[#151942] text-white border-[#151942] shadow-xs'
+                    : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                }`}
+              >
+                {tab.icon}
+                <span>{tab.label}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Quick presets for PlayStation / PC */}
+        {preset.quickDevices.length > 0 && !editingRepair && (
+          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+            <span className="font-bold text-slate-500">اختيار سريع:</span>
+            {preset.quickDevices.map((name) => (
+              <button
+                key={name}
+                type="button"
+                onClick={() => {
+                  setDevice(name);
+                  setError('');
+                }}
+                className={`px-2 py-0.5 rounded-lg border font-bold cursor-pointer transition ${
+                  device === name
+                    ? 'bg-purple-600 text-white border-purple-600'
+                    : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-cyan-500'
+                }`}
+              >
+                {name}
+              </button>
+            ))}
+          </div>
+        )}
 
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs">
           <input
@@ -250,7 +406,7 @@ export const RepairModal: React.FC<RepairModalProps> = ({
               setDevice(e.target.value);
               setError('');
             }}
-            placeholder="نوع الجهاز (مثلاً: iPhone 13 Pro) *"
+            placeholder={preset.devicePlaceholder}
             className="p-2 border border-slate-200 rounded-lg outline-none focus:border-cyan-500 disabled:bg-slate-100"
           />
           <input
@@ -258,7 +414,7 @@ export const RepairModal: React.FC<RepairModalProps> = ({
             value={imei}
             disabled={Boolean(editingRepair && isTech)}
             onChange={(e) => setImei(e.target.value)}
-            placeholder="IMEI / السيريال (اختياري)"
+            placeholder={preset.serialPlaceholder}
             className="p-2 border border-slate-200 rounded-lg font-mono outline-none focus:border-cyan-500 disabled:bg-slate-100"
           />
           <input
@@ -294,14 +450,14 @@ export const RepairModal: React.FC<RepairModalProps> = ({
             type="text"
             value={accessories}
             onChange={(e) => setAccessories(e.target.value)}
-            placeholder="الملحقات (كفر، شريحة، شاحن...)"
+            placeholder={preset.accessoriesPlaceholder}
             className="p-2 border border-slate-200 rounded-lg outline-none focus:border-cyan-500"
           />
           <input
             type="text"
             value={conditionNote}
             onChange={(e) => setConditionNote(e.target.value)}
-            placeholder="الحالة الظاهرية (خدوش / كسر ظهر...)"
+            placeholder="الحالة الظاهرية (خدوش / كسر / مفكوك...)"
             className="p-2 border border-slate-200 rounded-lg outline-none focus:border-cyan-500"
           />
           <input
@@ -323,14 +479,11 @@ export const RepairModal: React.FC<RepairModalProps> = ({
             value={passcode}
             disabled={Boolean(editingRepair && isTech)}
             onChange={(e) => setPasscode(e.target.value)}
-            placeholder="رمز القفل (PIN)"
+            placeholder={preset.passcodePlaceholder}
             className="p-2 border border-slate-200 rounded-lg font-mono outline-none focus:border-cyan-500 disabled:bg-slate-100"
           />
 
-          <div className="col-span-2 sm:col-span-3">
-            <label className="block text-[11px] font-bold text-slate-500 mb-1">
-              قطعة غيار من المستودع (تُخصم تلقائياً - اختياري):
-            </label>
+          <div className="col-span-2 sm:col-span-2">
             <select
               value={partId}
               disabled={Boolean(editingRepair && editingRepair.partId && !isAdmin)}
@@ -351,11 +504,24 @@ export const RepairModal: React.FC<RepairModalProps> = ({
         </div>
 
         <div className="space-y-1.5 bg-slate-50 p-2.5 rounded-xl border border-slate-200 text-xs">
-          <div className="font-bold text-slate-600 text-[11px]">
-            قائمة فحص الجهاز عند الاستلام (تُطبع على الوصل لحماية المحل):
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="font-bold text-slate-600 text-[11px]">
+              قائمة فحص ({preset.label}) عند الاستلام:
+            </div>
+            {(!editingRepair || isAdmin) && !preset.showPatternByDefault && (
+              <label className="flex items-center gap-1.5 text-[11px] font-bold text-purple-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={showPatternPad}
+                  onChange={(e) => setShowPatternPad(e.target.checked)}
+                  className="accent-purple-600"
+                />
+                <span>إضافة نقش قفل شاشة</span>
+              </label>
+            )}
           </div>
           <div className="flex flex-wrap gap-3">
-            {DEFAULT_CHECKS.map((chk) => (
+            {checkOptions.map((chk) => (
               <label key={chk} className="flex items-center gap-1.5 cursor-pointer">
                 <input
                   type="checkbox"
@@ -369,7 +535,7 @@ export const RepairModal: React.FC<RepairModalProps> = ({
           </div>
         </div>
 
-        {(!editingRepair || isAdmin) && (
+        {(!editingRepair || isAdmin) && showPatternPad && (
           <div className="bg-slate-50 p-3 rounded-xl border border-slate-200 flex flex-wrap items-center justify-between gap-3">
             <div className="space-y-1.5">
               <div className="text-xs font-bold text-slate-700">رسم نقش قفل الشاشة (اسحب أو اضغط على النقاط)</div>

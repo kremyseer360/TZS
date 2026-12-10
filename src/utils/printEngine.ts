@@ -187,7 +187,7 @@ export function buildRepairTicketHtml(rep: RepairOrder, state: StoreState): stri
         <div><strong>التاريخ:</strong> ${new Date(rep.createdAt).toLocaleString('ar-SY')}</div>
         <div><strong>الزبون:</strong> ${escHtml(rep.custName)} (${escHtml(rep.custPhone || '-')})</div>
         <div><strong>الجهاز:</strong> ${escHtml(rep.device)}</div>
-        ${rep.imei ? `<div><strong>IMEI:</strong> <span dir="ltr">${escHtml(rep.imei)}</span></div>` : ''}
+        ${rep.imei ? `<div><strong>SN / IMEI:</strong> <span dir="ltr">${escHtml(rep.imei)}</span></div>` : ''}
         <div><strong>العطل:</strong> ${escHtml(rep.issue)}</div>
         ${rep.accessories ? `<div><strong>الملحقات:</strong> ${escHtml(rep.accessories)}</div>` : ''}
         ${rep.conditionNote ? `<div><strong>الحالة الظاهرية:</strong> ${escHtml(rep.conditionNote)}</div>` : ''}
@@ -215,7 +215,7 @@ export function buildRepairTicketHtml(rep: RepairOrder, state: StoreState): stri
             ${rep.custPhone ? `<div>هاتف: <span dir="ltr">${escHtml(rep.custPhone)}</span></div>` : ''}
             <div>العطل: ${escHtml(rep.issue)}</div>
             ${rep.accessories ? `<div>ملحقات: ${escHtml(rep.accessories)}</div>` : ''}
-            <div><strong>القفل:</strong> ${rep.passcode ? `PIN: ${escHtml(rep.passcode)}` : ''} ${rep.pattern ? `نقش: <span dir="ltr">${escHtml(rep.pattern)}</span>` : !rep.passcode ? 'بدون قفل' : ''}</div>
+            ${rep.passcode || rep.pattern ? `<div><strong>القفل/الرمز:</strong> ${rep.passcode ? `PIN: ${escHtml(rep.passcode)}` : ''} ${rep.pattern ? `نقش: <span dir="ltr">${escHtml(rep.pattern)}</span>` : ''}</div>` : ''}
           </div>
           ${parsePatternPoints(rep.pattern).length > 0 ? `<div style="flex-shrink:0;">${buildPatternLockSvg(rep.pattern, 56)}</div>` : ''}
         </div>
@@ -380,8 +380,16 @@ export function buildZebraDeviceStickerHtml(
             <div style="font-size:8px; font-weight:900; line-height:1.1; margin-top:0.4mm; overflow:hidden; white-space:nowrap; text-overflow:ellipsis;">${escHtml(rep.device)}</div>
             <div style="font-size:7px; line-height:1.15; margin-top:0.4mm; overflow:hidden; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical;">${escHtml(rep.issue)}</div>
           </div>
-          <div style="font-size:7.5px; font-weight:900; line-height:1.1;">
-            ${rep.passcode ? `PIN: <span dir="ltr">${escHtml(rep.passcode)}</span>` : !hasPattern ? 'بدون قفل' : ''}
+          <div style="font-size:7.5px; font-weight:900; line-height:1.1; overflow:hidden; white-space:nowrap; text-overflow:ellipsis;">
+            ${
+              rep.passcode
+                ? `PIN: <span dir="ltr">${escHtml(rep.passcode)}</span>`
+                : !hasPattern && rep.accessories
+                ? `ملحقات: ${escHtml(rep.accessories)}`
+                : !hasPattern
+                ? 'بدون رمز قفل'
+                : ''
+            }
           </div>
         </div>
         ${

@@ -957,9 +957,15 @@ export default function App() {
     (rawInput: string) => {
       const code = normalizeBarcode(rawInput);
       if (!code || !staff) return;
+      const codeNoDash = code.replace(/-/g, '');
+      const matchesCode = (candidate?: string) => {
+        if (!candidate) return false;
+        const norm = normalizeBarcode(candidate);
+        return norm === code || norm.replace(/-/g, '') === codeNoDash;
+      };
       setUnknownBarcode('');
 
-      const prod = state.products.find((p) => normalizeBarcode(p.barcode) === code);
+      const prod = state.products.find((p) => matchesCode(p.barcode));
       if (prod) {
         playAccountingSound('scan_ok');
         if (staff.role !== 'technician') {
@@ -972,21 +978,19 @@ export default function App() {
       }
 
       const inv = state.invoices.find(
-        (i) =>
-          normalizeBarcode(i.id) === code ||
-          i.items.some((it) => it.serial && normalizeBarcode(it.serial) === code)
+        (i) => matchesCode(i.id) || i.items.some((it) => Boolean(it.serial) && matchesCode(it.serial))
       );
-      if (inv && staff.role !== 'technician') {
+      if (inv) {
         playAccountingSound('scan_ok');
-        setActiveInvoice(inv);
+        if (staff.role !== 'technician') {
+          setActiveInvoice(inv);
+        } else {
+          notify(`تم العثور على الفاتورة ${inv.id} — عرض تفاصيل الفواتير متاح للكاشير والمدير.`);
+        }
         return;
       }
 
-      const rep = state.repairs.find(
-        (r) =>
-          normalizeBarcode(r.id) === code ||
-          (r.imei && normalizeBarcode(r.imei) === code)
-      );
+      const rep = state.repairs.find((r) => matchesCode(r.id) || matchesCode(r.imei));
       if (rep) {
         playAccountingSound('scan_ok');
         setActiveTab('repairs');
@@ -997,7 +1001,7 @@ export default function App() {
       playAccountingSound('scan_error');
       setUnknownBarcode(code);
     },
-    [state.products, state.invoices, state.repairs, staff, handleAddToCart]
+    [state.products, state.invoices, state.repairs, staff, handleAddToCart, notify]
   );
 
   const handleAddQuickService = (name: string, price: number) => {

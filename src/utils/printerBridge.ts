@@ -789,7 +789,11 @@ export async function buildZebraDeviceZpl(params: {
 
       ctx.font = `900 ${Math.round(15 * scale)}px "Cairo", Arial, sans-serif`;
       ctx.fillText(
-        params.repair.passcode ? `PIN: ${params.repair.passcode}` : 'بدون قفل',
+        params.repair.passcode
+          ? `PIN: ${params.repair.passcode}`
+          : params.repair.accessories
+          ? `ملحقات: ${params.repair.accessories}`
+          : 'بدون رمز قفل',
         infoRight,
         canvas.height - Math.round(24 * scale),
         infoMaxW

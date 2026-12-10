@@ -7,6 +7,7 @@ import {
   formatSyp,
   formatUsd,
   getWarrantyStatus,
+  normalizeBarcode,
 } from '../../utils/helpers';
 
 interface InvoicesViewProps {
@@ -32,6 +33,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
+    const normQ = normalizeBarcode(search);
     return state.invoices.filter((inv) => {
       const w = getWarrantyStatus(inv);
       const isReturned = inv.status === 'returned';
@@ -41,9 +43,15 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
       const mQ =
         !q ||
         inv.id.toLowerCase().includes(q) ||
+        (normQ && normalizeBarcode(inv.id).includes(normQ)) ||
         inv.custName.toLowerCase().includes(q) ||
         (inv.custPhone && inv.custPhone.includes(q)) ||
-        inv.items.some((it) => it.serial && it.serial.toLowerCase().includes(q));
+        inv.items.some(
+          (it) =>
+            it.serial &&
+            (it.serial.toLowerCase().includes(q) ||
+              (normQ && normalizeBarcode(it.serial).includes(normQ)))
+        );
       return mW && mQ;
     });
   }, [state.invoices, search, warrantyFilter]);

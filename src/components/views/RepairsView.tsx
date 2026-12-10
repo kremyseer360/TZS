@@ -181,7 +181,7 @@ export const RepairsView: React.FC<RepairsViewProps> = ({
                   </div>
                   <div className="font-extrabold text-sm text-[#151942] mt-1">{r.device}</div>
                   {r.imei && (
-                    <div className="text-[11px] font-mono text-slate-500">IMEI: {r.imei}</div>
+                    <div className="text-[11px] font-mono text-slate-500" dir="ltr">SN / IMEI: {r.imei}</div>
                   )}
                   <div className="text-xs text-slate-600 mt-0.5">
                     الزبون: <strong>{r.custName}</strong> ({r.custPhone || '-'})

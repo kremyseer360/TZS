@@ -371,15 +371,25 @@ export const Header: React.FC<HeaderProps> = ({
 
         {unknownBarcode && (
           <div className="max-w-[1440px] mx-auto mt-2.5 bg-rose-500/20 border border-rose-400/40 text-white px-4 py-2 rounded-xl flex flex-wrap items-center justify-between gap-2 text-xs">
-            <div>
-              الباركود{' '}
-              <strong className="font-mono bg-white text-rose-800 px-2 py-0.5 rounded">
-                {unknownBarcode}
-              </strong>{' '}
-              غير مسجل في المستودع أو الفواتير.
-            </div>
+            {/^(INV|REP)-?\d+/i.test(unknownBarcode) ? (
+              <div>
+                رقم الفاتورة / وصل الصيانة{' '}
+                <strong className="font-mono bg-white text-rose-800 px-2 py-0.5 rounded" dir="ltr">
+                  {unknownBarcode}
+                </strong>{' '}
+                غير موجود في السجلات الحالية (قد تكون فاتورة تجريبية أو محذوفة).
+              </div>
+            ) : (
+              <div>
+                الباركود{' '}
+                <strong className="font-mono bg-white text-rose-800 px-2 py-0.5 rounded" dir="ltr">
+                  {unknownBarcode}
+                </strong>{' '}
+                غير مسجل في المستودع أو الفواتير.
+              </div>
+            )}
             <div className="flex items-center gap-2">
-              {isAdmin && (
+              {!/^(INV|REP)-?\d+/i.test(unknownBarcode) && isAdmin && (
                 <button
                   type="button"
                   onClick={onRegisterUnknownBarcode}

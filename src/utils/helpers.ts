@@ -12,25 +12,67 @@ import type {
 import { playAccountingSound } from './soundEngine';
 
 const AR_TO_EN_MAP: Record<string, string> = {
+  // Unshifted Arabic 101/102 QWERTY keys
   'ض': 'Q', 'ص': 'W', 'ث': 'E', 'ق': 'R', 'ف': 'T', 'غ': 'Y', 'ع': 'U', 'ه': 'I', 'خ': 'O', 'ح': 'P',
   'ش': 'A', 'س': 'S', 'ي': 'D', 'ب': 'F', 'ل': 'G', 'ا': 'H', 'ت': 'J', 'ن': 'K', 'م': 'L',
-  'ئ': 'Z', 'ء': 'X', 'ؤ': 'C', 'ر': 'V', 'لا': 'B', 'ى': 'N', 'ة': 'M',
+  'ئ': 'Z', 'ء': 'X', 'ؤ': 'C', 'ر': 'V', 'ى': 'N', 'ة': 'M',
+  // Shifted Arabic 101/102 keys (what USB scanners emit for uppercase ASCII letters when Windows is on Arabic)
+  '\u064e': 'Q', // َ
+  '\u064b': 'W', // ً
+  '\u064f': 'E', // ُ
+  '\u064c': 'R', // ٌ
+  'إ': 'Y',
+  '‘': 'U',
+  '÷': 'I',
+  '×': 'O',
+  '؛': 'P',
+  '\u0650': 'A', // ِ
+  '\u064d': 'S', // ٍ
+  ']': 'D',
+  '[': 'F',
+  'أ': 'H',
+  'ـ': 'J',
+  '،': 'K',
+  '~': 'Z',
+  '\u0652': 'X', // ْ
+  '}': 'C',
+  '{': 'V',
+  'آ': 'N',
+  '’': 'M',
+  // Arabic & Persian digits
   '٠': '0', '١': '1', '٢': '2', '٣': '3', '٤': '4', '٥': '5', '٦': '6', '٧': '7', '٨': '8', '٩': '9',
+  '۰': '0', '۱': '1', '۲': '2', '۳': '3', '۴': '4', '۵': '5', '۶': '6', '۷': '7', '۸': '8', '۹': '9',
 };
 
 const AR_DIGITS: Record<string, string> = {
   '٠': '0', '١': '1', '٢': '2', '٣': '3', '٤': '4', '٥': '5', '٦': '6', '٧': '7', '٨': '8', '٩': '9',
+  '۰': '0', '۱': '1', '۲': '2', '۳': '3', '۴': '4', '۵': '5', '۶': '6', '۷': '7', '۸': '8', '۹': '9',
 };
 
 export function normalizeDigits(raw: string): string {
-  return raw.replace(/[٠-٩]/g, (ch) => AR_DIGITS[ch] ?? ch);
+  return raw.replace(/[٠-٩۰-۹]/g, (ch) => AR_DIGITS[ch] ?? ch);
 }
 
 export function normalizeBarcode(raw: string): string {
   if (!raw) return '';
+  let cleaned = raw
+    .replace(/[\u200e\u200f\u202a-\u202e\ufeff]/g, '')
+    .trim();
+  const hasArabicContext = /[\u0600-\u06FF÷×؛،‘’]/.test(cleaned);
+  // Replace two-char Arabic keyboard ligatures before single-char mapping
+  cleaned = cleaned
+    .replace(/لإ/g, 'T')
+    .replace(/لأ/g, 'G')
+    .replace(/لآ/g, 'B')
+    .replace(/لا/g, 'B');
+
   let out = '';
-  for (const ch of raw.trim()) {
-    out += AR_TO_EN_MAP[ch] !== undefined ? AR_TO_EN_MAP[ch] : ch;
+  for (const ch of cleaned) {
+    if (hasArabicContext && ch === '/') {
+      out += 'L';
+    } else {
+      out += AR_TO_EN_MAP[ch] !== undefined ? AR_TO_EN_MAP[ch] : ch;
+    }
   }
   return out.toUpperCase().replace(/\s+/g, '');
 }
